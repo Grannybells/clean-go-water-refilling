@@ -77,6 +77,7 @@ export default function GroupManageModal({
 
   const reserved = detail?.is_reserved ?? false;
 
+  const groupName = group?.group_name ?? null;
   useEffect(() => {
     if (!visible) return;
     setError(null);
@@ -86,7 +87,7 @@ export default function GroupManageModal({
       try {
         const [cat, g] = await Promise.all([
           listModules(),
-          isCreate ? Promise.resolve(null) : getModuleGroup(group!.group_name),
+          isCreate ? Promise.resolve(null) : getModuleGroup(groupName!),
         ]);
         setCatalog(cat);
         setDetail(g);
@@ -107,7 +108,7 @@ export default function GroupManageModal({
         setLoading(false);
       }
     })();
-  }, [visible, isCreate, group]);
+  }, [visible, isCreate, groupName]);
 
   const catalogByPage = useMemo(() => groupModulesByPage(catalog), [catalog]);
   const currentModules = useMemo(
@@ -176,7 +177,7 @@ export default function GroupManageModal({
   }
 
   async function toggleModule(moduleName: string) {
-    if (busy || !detail || reserved || !canEdit) return;
+    if (busy || !detail || !canEdit) return;
     setBusy(true);
     setError(null);
     try {
@@ -232,13 +233,6 @@ export default function GroupManageModal({
                     : ""}
               </Text>
             </View>
-            {reserved ? (
-              <View className="mr-2 rounded-full bg-amber-100 px-2 py-0.5">
-                <Text className="text-[10px] font-semibold uppercase text-amber-700">
-                  reserved
-                </Text>
-              </View>
-            ) : null}
             <Pressable
               onPress={onClose}
               disabled={busy}
@@ -289,16 +283,7 @@ export default function GroupManageModal({
                 </>
               ) : detail ? (
                 <>
-                  {reserved ? (
-                    <View className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-                      <Text className="text-sm text-amber-800">
-                        Reserved groups are managed by seed scripts. Edit
-                        <Text className="font-semibold"> DEFAULT_GROUPS </Text>
-                        in <Text className="font-mono">src/config/modules.ts</Text>{" "}
-                        and re-run <Text className="font-mono">npm run seed:modules</Text>.
-                      </Text>
-                    </View>
-                  ) : (
+                  {reserved ? null : (
                     <>
                       <Text className="mb-1 text-sm font-medium text-slate-700">
                         Rename group
@@ -359,7 +344,7 @@ export default function GroupManageModal({
                         : currentModules.has(m.module_name);
                       const disabled =
                         busy ||
-                        (isCreate ? !canCreate : reserved || !canEdit);
+                        (isCreate ? !canCreate : !canEdit);
                       return (
                         <Pressable
                           key={m.module_name}

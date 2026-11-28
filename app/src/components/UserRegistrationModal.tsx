@@ -14,6 +14,7 @@ import {
 
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { listRoleOptions, type RoleOption } from "@/lib/roles";
 import { createUser } from "@/lib/users";
 import type { User, UserRole } from "@/types/user";
 
@@ -23,7 +24,6 @@ type Props = {
   onCreated: (user: User) => void;
 };
 
-const ROLES: UserRole[] = ["staff", "operator", "admin", "owner"];
 const GENDERS = ["male", "female", "other"] as const;
 type Gender = (typeof GENDERS)[number];
 
@@ -66,16 +66,29 @@ export default function UserRegistrationModal({
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [roleOptions, setRoleOptions] = useState<RoleOption[]>([]);
 
   useEffect(() => {
     if (!visible) return;
     setForm(emptyForm);
     setError(null);
     setShowPassword(false);
+    void listRoleOptions()
+      .then((opts) => {
+        setRoleOptions(opts);
+        setForm((f) =>
+          opts.some((o) => o.role_name === f.role)
+            ? f
+            : { ...f, role: (opts[0]?.role_name ?? "staff") as UserRole },
+        );
+      })
+      .catch(() => setRoleOptions([]));
   }, [visible]);
 
   const canPickOwner = me?.role === "owner";
-  const visibleRoles = ROLES.filter((r) => r !== "owner" || canPickOwner);
+  const visibleRoles = roleOptions.filter(
+    (r) => r.role_name !== "owner" || canPickOwner,
+  );
 
   const birthDateOk = isValidBirthDate(form.birth_date);
   const avatarUrlOk = isValidUrl(form.avatar_url);
@@ -239,29 +252,37 @@ export default function UserRegistrationModal({
               Role
             </Text>
             <View className="flex-row flex-wrap gap-2">
-              {visibleRoles.map((r) => {
-                const active = form.role === r;
-                return (
-                  <Pressable
-                    key={r}
-                    onPress={() => setField("role", r)}
-                    disabled={submitting}
-                    className={`rounded-full px-4 py-2 ${
-                      active
-                        ? "bg-brand-600"
-                        : "border border-slate-200 bg-white active:bg-slate-50"
-                    }`}
-                  >
-                    <Text
-                      className={`text-sm font-medium capitalize ${
-                        active ? "text-white" : "text-slate-700"
+              {visibleRoles.length === 0 ? (
+                <Text className="text-xs text-slate-500">
+                  No roles available — create one in Settings → Roles first.
+                </Text>
+              ) : (
+                visibleRoles.map((r) => {
+                  const active = form.role === r.role_name;
+                  return (
+                    <Pressable
+                      key={r.role_name}
+                      onPress={() =>
+                        setField("role", r.role_name as UserRole)
+                      }
+                      disabled={submitting}
+                      className={`rounded-full px-4 py-2 ${
+                        active
+                          ? "bg-brand-600"
+                          : "border border-slate-200 bg-white active:bg-slate-50"
                       }`}
                     >
-                      {r}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                      <Text
+                        className={`text-sm font-medium capitalize ${
+                          active ? "text-white" : "text-slate-700"
+                        }`}
+                      >
+                        {r.role_name}
+                      </Text>
+                    </Pressable>
+                  );
+                })
+              )}
             </View>
             {!canPickOwner ? (
               <Text className="mt-1 text-xs text-slate-500">

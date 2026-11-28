@@ -13,6 +13,8 @@ import {
 } from "react-native";
 
 import CustomerFormModal from "@/components/CustomerFormModal";
+import { useTransactionDate } from "@/context/TransactionDateContext";
+import { formatDate } from "@/lib/dates";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
 import { listCustomers } from "@/lib/customers";
@@ -49,11 +51,12 @@ export default function HomeScreen() {
   const [custQuery, setCustQuery] = useState("");
   const [custFormOpen, setCustFormOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [payment, setPayment] = useState<"cash" | "qr" | "gcash" | "credit" | null>(
-    null,
-  );
+  const [payment, setPayment] = useState<
+    "cash" | "qr" | "gcash" | "credit" | null
+  >(null);
   const [payLater, setPayLater] = useState(false);
   const [tendered, setTendered] = useState("");
+  const { txnDate, isBackdated } = useTransactionDate();
   const [qtyProduct, setQtyProduct] = useState<WaterProduct | null>(null);
   const [qtyInput, setQtyInput] = useState("");
 
@@ -76,6 +79,7 @@ export default function HomeScreen() {
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const canCreateCustomer = hasModule("customer.create");
+  const canBackdate = hasModule("water.pos.backdate");
 
   const cartKey = (p: WaterProduct): string => `${p.wr_refno}-${p.wr_code}`;
 
@@ -139,7 +143,10 @@ export default function HomeScreen() {
     pickup: "PU",
     delivery: "DL",
   };
-  const PAY_MAP: Record<"cash" | "qr" | "gcash" | "credit", "CS" | "QR" | "GC" | "CR"> = {
+  const PAY_MAP: Record<
+    "cash" | "qr" | "gcash" | "credit",
+    "CS" | "QR" | "GC" | "CR"
+  > = {
     cash: "CS",
     qr: "QR",
     gcash: "GC",
@@ -161,8 +168,9 @@ export default function HomeScreen() {
         stncode: deviceSettings?.branch_id ?? null,
         cuscode: customer?.cus_code ?? null,
         type: TYPE_MAP[mode],
-        payoption: payLater ? "CR" : payment ? PAY_MAP[payment] : null,
+        payoption: payLater ? null : payment ? PAY_MAP[payment] : null,
         paylater: payLater,
+        date: canBackdate && isBackdated ? txnDate : null,
         lines: snapshotLines.map((l) => ({
           wr_code: l.product.wr_code,
           qty: l.qty,
@@ -176,7 +184,11 @@ export default function HomeScreen() {
         mode,
         payment: payLater ? "credit" : payment,
         payLater,
-        tendered: payLater ? 0 : payment === "cash" ? tenderedNum : totals.subtotal,
+        tendered: payLater
+          ? 0
+          : payment === "cash"
+            ? tenderedNum
+            : totals.subtotal,
         change: !payLater && payment === "cash" ? Math.max(0, change) : 0,
         lines: snapshotLines,
         subtotal: totals.subtotal,
@@ -266,6 +278,7 @@ export default function HomeScreen() {
   const sections = useMemo(() => {
     const groups = new Map<string, WaterProduct[]>();
     for (const p of products) {
+      if (mode === "delivery" && p.wr_del_uprice === null) continue;
       const k = p.wr_conttype ?? "";
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k)!.push(p);
@@ -283,7 +296,7 @@ export default function HomeScreen() {
         ordered.push({ title: conttypeLabel(k || null), data: g });
     }
     return ordered;
-  }, [products]);
+  }, [products, mode]);
 
   const visibleSections = useMemo(
     () =>
@@ -749,6 +762,8 @@ export default function HomeScreen() {
         }}
       />
 
+
+
       <Modal
         visible={checkoutOpen}
         transparent
@@ -778,281 +793,305 @@ export default function HomeScreen() {
             </View>
 
             {completedTxn ? null : (
-            <>
-            <View className="mt-4 items-center">
-              <Text className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                Amount due
-              </Text>
-              <Text className="mt-0.5 text-3xl font-extrabold text-slate-900">
-                {formatPeso(totals.subtotal)}
-              </Text>
-              <Text className="text-[11px] text-slate-500">
-                {totals.itemCount} item{totals.itemCount === 1 ? "" : "s"} ·{" "}
-                {mode === "walkin"
-                  ? "Walk-in"
-                  : mode === "pickup"
-                    ? "Pickup"
-                    : "Delivery"}
-                {customer ? ` · ${customer.cus_name}` : ""}
-              </Text>
-            </View>
-
-            {needsCustomer && !customer ? (
-              <View className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                <Text className="text-xs font-semibold uppercase tracking-wide text-amber-700">
-                  Customer required
-                </Text>
-                <Text className="mt-0.5 text-[11px] text-amber-800">
-                  {payLater
-                    ? "Select a customer to charge this order to."
-                    : mode === "pickup"
-                      ? "Select a customer before confirming a pickup."
-                      : "Select a customer before confirming a delivery."}
-                </Text>
-              </View>
-            ) : null}
-
-            <Pressable
-                onPress={() => {
-                  setPayLater((v) => {
-                    const next = !v;
-                    if (next) setPayment(null);
-                    return next;
-                  });
-                }}
-                className={`mt-4 flex-row items-center justify-between rounded-xl border px-3 py-2.5 ${
-                  payLater
-                    ? "border-amber-300 bg-amber-50"
-                    : "border-slate-200 bg-white active:bg-slate-50"
-                }`}
-              >
-                <View className="flex-1 pr-3">
-                  <Text
-                    className={`text-sm font-semibold ${
-                      payLater ? "text-amber-800" : "text-slate-800"
-                    }`}
-                  >
-                    Pay Later
+              <>
+                <View className="mt-4 items-center">
+                  <Text className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Amount due
                   </Text>
-                  <Text
-                    className={`text-[11px] ${
-                      payLater ? "text-amber-700" : "text-slate-500"
-                    }`}
-                  >
-                    Charge the full amount to the customer's account.
+                  <Text className="mt-0.5 text-3xl font-extrabold text-slate-900">
+                    {formatPeso(totals.subtotal)}
+                  </Text>
+                  <Text className="text-[11px] text-slate-500">
+                    {totals.itemCount} item{totals.itemCount === 1 ? "" : "s"} ·{" "}
+                    {mode === "walkin"
+                      ? "Walk-in"
+                      : mode === "pickup"
+                        ? "Pickup"
+                        : "Delivery"}
+                    {customer ? ` · ${customer.cus_name}` : ""}
                   </Text>
                 </View>
-                <View
-                  className={`h-6 w-11 justify-center rounded-full px-0.5 ${
-                    payLater ? "bg-amber-500" : "bg-slate-300"
-                  }`}
-                >
-                  <View
-                    className={`h-5 w-5 rounded-full bg-white ${
-                      payLater ? "self-end" : "self-start"
-                    }`}
-                  />
-                </View>
-              </Pressable>
 
-            {!payLater ? (
-              <Text className="mb-1 mt-4 text-sm font-medium text-slate-700">
-                Payment method
-              </Text>
-            ) : null}
-            {!payLater ? (
-            <View className="flex-row rounded-xl bg-slate-100 p-1">
-              <Pressable
-                onPress={() => setPayment("cash")}
-                className={`flex-1 items-center rounded-lg py-2 ${
-                  payment === "cash" ? "bg-white" : ""
-                }`}
-              >
-                <Text
-                  className={`text-xs font-semibold ${
-                    payment === "cash" ? "text-brand-700" : "text-slate-600"
-                  }`}
-                >
-                  Cash
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setPayment("qr")}
-                className={`flex-1 items-center rounded-lg py-2 ${
-                  payment === "qr" ? "bg-white" : ""
-                }`}
-              >
-                <Text
-                  className={`text-xs font-semibold ${
-                    payment === "qr" ? "text-brand-700" : "text-slate-600"
-                  }`}
-                >
-                  QR.PH
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setPayment("gcash")}
-                className={`flex-1 items-center rounded-lg py-2 ${
-                  payment === "gcash" ? "bg-white" : ""
-                }`}
-              >
-                <Text
-                  className={`text-xs font-semibold ${
-                    payment === "gcash" ? "text-brand-700" : "text-slate-600"
-                  }`}
-                >
-                  GCash
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setPayment("credit")}
-                className={`flex-1 items-center rounded-lg py-2 ${
-                  payment === "credit" ? "bg-white" : ""
-                }`}
-              >
-                <Text
-                  className={`text-xs font-semibold ${
-                    payment === "credit" ? "text-brand-700" : "text-slate-600"
-                  }`}
-                >
-                  Credit
-                </Text>
-              </Pressable>
-            </View>
-            ) : null}
-
-            {!payLater && payment === "cash" ? (
-              <View className="mt-4 flex-row gap-3">
-                <View className="flex-1">
-                  <Text className="mb-1 text-sm font-medium text-slate-700">
-                    Amount tendered
-                  </Text>
-                  <View className="flex-row items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
-                    <Text className="mr-2 text-base text-slate-500">₱</Text>
-                    <TextInput
-                      value={tendered}
-                      editable={false}
-                      showSoftInputOnFocus={false}
-                      placeholder="0.00"
-                      className="flex-1 py-2.5 text-base text-slate-900"
-                    />
-                    {tendered ? (
-                      <Pressable onPress={() => setTendered("")} hitSlop={8}>
-                        <Ionicons
-                          name="close-circle"
-                          size={16}
-                          color="#94a3b8"
-                        />
-                      </Pressable>
-                    ) : null}
+                {needsCustomer && !customer ? (
+                  <View className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                    <Text className="text-xs font-semibold uppercase tracking-wide text-amber-700">
+                      Customer required
+                    </Text>
+                    <Text className="mt-0.5 text-[11px] text-amber-800">
+                      {payLater
+                        ? "Select a customer to charge this order to."
+                        : mode === "pickup"
+                          ? "Select a customer before confirming a pickup."
+                          : "Select a customer before confirming a delivery."}
+                    </Text>
                   </View>
+                ) : null}
 
-                  <Pressable
-                    onPress={() => setTendered(String(totals.subtotal))}
-                    className="mt-2 rounded-lg border border-slate-200 bg-white py-2 active:bg-slate-50"
-                  >
-                    <Text className="text-center text-xs font-semibold text-slate-700">
-                      Exact ({formatPeso(totals.subtotal)})
-                    </Text>
-                  </Pressable>
-
-                  <View className="mt-3 rounded-xl bg-brand-50 px-3 py-2">
-                    <Text className="text-xs font-semibold uppercase tracking-wide text-brand-700">
-                      Change
-                    </Text>
+                <Pressable
+                  onPress={() => {
+                    setPayLater((v) => {
+                      const next = !v;
+                      if (next) setPayment(null);
+                      return next;
+                    });
+                  }}
+                  className={`mt-4 flex-row items-center justify-between rounded-xl border px-3 py-2.5 ${
+                    payLater
+                      ? "border-amber-300 bg-amber-50"
+                      : "border-slate-200 bg-white active:bg-slate-50"
+                  }`}
+                >
+                  <View className="flex-1 pr-3">
                     <Text
-                      className={`text-2xl font-bold ${
-                        change < 0 ? "text-red-600" : "text-slate-900"
+                      className={`text-sm font-semibold ${
+                        payLater ? "text-amber-800" : "text-slate-800"
                       }`}
                     >
-                      {formatPeso(Math.max(0, change))}
+                      Pay Later
                     </Text>
-                    {change < 0 && tendered !== "" ? (
-                      <Text className="text-[11px] text-red-600">
-                        Short by {formatPeso(Math.abs(change))}.
-                      </Text>
-                    ) : null}
+                    <Text
+                      className={`text-[11px] ${
+                        payLater ? "text-amber-700" : "text-slate-500"
+                      }`}
+                    >
+                      Charge the full amount to the customer's account.
+                    </Text>
                   </View>
-                </View>
+                  <View
+                    className={`h-6 w-11 justify-center rounded-full px-0.5 ${
+                      payLater ? "bg-amber-500" : "bg-slate-300"
+                    }`}
+                  >
+                    <View
+                      className={`h-5 w-5 rounded-full bg-white ${
+                        payLater ? "self-end" : "self-start"
+                      }`}
+                    />
+                  </View>
+                </Pressable>
 
-                <View className="w-44">
-                  <Text className="mb-1 text-sm font-medium text-slate-700">
-                    Numpad
+                {isBackdated ? (
+                  <View className="mt-2 flex-row items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5">
+                    <Ionicons name="warning-outline" size={16} color="#b45309" />
+                    <View className="flex-1">
+                      <Text className="text-sm font-semibold text-amber-800">
+                        Back-dated to {formatDate(txnDate)}
+                      </Text>
+                      <Text className="text-[11px] text-amber-700">
+                        This sale will be recorded on a past date. Tap the
+                        date in the top-right header to change it.
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
+
+                {!payLater ? (
+                  <Text className="mb-1 mt-4 text-sm font-medium text-slate-700">
+                    Payment method
                   </Text>
-                  <View className="flex-row flex-wrap gap-1.5">
-                    {[
-                      "1",
-                      "2",
-                      "3",
-                      "4",
-                      "5",
-                      "6",
-                      "7",
-                      "8",
-                      "9",
-                      ".",
-                      "0",
-                      "⌫",
-                    ].map((k) => (
-                      <Pressable
-                        key={k}
-                        onPress={() => pressNumpad(k)}
-                        className={`h-12 w-[31%] items-center justify-center rounded-lg border border-slate-200 ${
-                          k === "⌫"
-                            ? "bg-slate-100 active:bg-slate-200"
-                            : "bg-white active:bg-slate-50"
+                ) : null}
+                {!payLater ? (
+                  <View className="flex-row rounded-xl bg-slate-100 p-1">
+                    <Pressable
+                      onPress={() => setPayment("cash")}
+                      className={`flex-1 items-center rounded-lg py-2 ${
+                        payment === "cash" ? "bg-white" : ""
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-semibold ${
+                          payment === "cash"
+                            ? "text-brand-700"
+                            : "text-slate-600"
                         }`}
                       >
-                        <Text
-                          className={`text-lg font-semibold ${
-                            k === "⌫" ? "text-slate-600" : "text-slate-900"
-                          }`}
-                        >
-                          {k}
+                        Cash
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setPayment("qr")}
+                      className={`flex-1 items-center rounded-lg py-2 ${
+                        payment === "qr" ? "bg-white" : ""
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-semibold ${
+                          payment === "qr" ? "text-brand-700" : "text-slate-600"
+                        }`}
+                      >
+                        QR.PH
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setPayment("gcash")}
+                      className={`flex-1 items-center rounded-lg py-2 ${
+                        payment === "gcash" ? "bg-white" : ""
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-semibold ${
+                          payment === "gcash"
+                            ? "text-brand-700"
+                            : "text-slate-600"
+                        }`}
+                      >
+                        GCash
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setPayment("credit")}
+                      className={`flex-1 items-center rounded-lg py-2 ${
+                        payment === "credit" ? "bg-white" : ""
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-semibold ${
+                          payment === "credit"
+                            ? "text-brand-700"
+                            : "text-slate-600"
+                        }`}
+                      >
+                        Credit
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {!payLater && payment === "cash" ? (
+                  <View className="mt-4 flex-row gap-3">
+                    <View className="flex-1">
+                      <Text className="mb-1 text-sm font-medium text-slate-700">
+                        Amount tendered
+                      </Text>
+                      <View className="flex-row items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
+                        <Text className="mr-2 text-base text-slate-500">₱</Text>
+                        <TextInput
+                          value={tendered}
+                          editable={false}
+                          showSoftInputOnFocus={false}
+                          placeholder="0.00"
+                          className="flex-1 py-2.5 text-base text-slate-900"
+                        />
+                        {tendered ? (
+                          <Pressable
+                            onPress={() => setTendered("")}
+                            hitSlop={8}
+                          >
+                            <Ionicons
+                              name="close-circle"
+                              size={16}
+                              color="#94a3b8"
+                            />
+                          </Pressable>
+                        ) : null}
+                      </View>
+
+                      <Pressable
+                        onPress={() => setTendered(String(totals.subtotal))}
+                        className="mt-2 rounded-lg border border-slate-200 bg-white py-2 active:bg-slate-50"
+                      >
+                        <Text className="text-center text-xs font-semibold text-slate-700">
+                          Exact ({formatPeso(totals.subtotal)})
                         </Text>
                       </Pressable>
-                    ))}
+
+                      <View className="mt-3 rounded-xl bg-brand-50 px-3 py-2">
+                        <Text className="text-xs font-semibold uppercase tracking-wide text-brand-700">
+                          Change
+                        </Text>
+                        <Text
+                          className={`text-2xl font-bold ${
+                            change < 0 ? "text-red-600" : "text-slate-900"
+                          }`}
+                        >
+                          {formatPeso(Math.max(0, change))}
+                        </Text>
+                        {change < 0 && tendered !== "" ? (
+                          <Text className="text-[11px] text-red-600">
+                            Short by {formatPeso(Math.abs(change))}.
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+
+                    <View className="w-64">
+                      <Text className="mb-1 text-sm font-medium text-slate-700">
+                        Numpad
+                      </Text>
+                      <View className="flex-row flex-wrap gap-1.5">
+                        {[
+                          "1",
+                          "2",
+                          "3",
+                          "4",
+                          "5",
+                          "6",
+                          "7",
+                          "8",
+                          "9",
+                          ".",
+                          "0",
+                          "⌫",
+                        ].map((k) => (
+                          <Pressable
+                            key={k}
+                            onPress={() => pressNumpad(k)}
+                            className={`h-14 w-[30%] items-center justify-center rounded-lg border border-slate-200 ${
+                              k === "⌫"
+                                ? "bg-slate-100 active:bg-slate-200"
+                                : "bg-white active:bg-slate-50"
+                            }`}
+                          >
+                            <Text
+                              className={`text-lg font-semibold ${
+                                k === "⌫" ? "text-slate-600" : "text-slate-900"
+                              }`}
+                            >
+                              {k}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
                   </View>
+                ) : null}
+
+                {submitError ? (
+                  <View className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3">
+                    <Text className="text-sm text-red-700">{submitError}</Text>
+                  </View>
+                ) : null}
+
+                <View className="mt-5 flex-row gap-3">
+                  <Pressable
+                    onPress={() => setCheckoutOpen(false)}
+                    className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 active:bg-slate-50"
+                  >
+                    <Text className="text-center text-sm font-semibold text-slate-700">
+                      Back
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={!canConfirm || submitting}
+                    onPress={() => {
+                      void submitTransaction();
+                    }}
+                    className={`flex-1 rounded-xl px-4 py-3 ${
+                      canConfirm && !submitting
+                        ? "bg-brand-600 active:bg-brand-700"
+                        : "bg-brand-500/50"
+                    }`}
+                  >
+                    {submitting ? (
+                      <ActivityIndicator color="#ffffff" />
+                    ) : (
+                      <Text className="text-center text-sm font-semibold text-white">
+                        Confirm
+                      </Text>
+                    )}
+                  </Pressable>
                 </View>
-              </View>
-            ) : null}
-
-            {submitError ? (
-              <View className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3">
-                <Text className="text-sm text-red-700">{submitError}</Text>
-              </View>
-            ) : null}
-
-            <View className="mt-5 flex-row gap-3">
-              <Pressable
-                onPress={() => setCheckoutOpen(false)}
-                className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 active:bg-slate-50"
-              >
-                <Text className="text-center text-sm font-semibold text-slate-700">
-                  Back
-                </Text>
-              </Pressable>
-              <Pressable
-                disabled={!canConfirm || submitting}
-                onPress={() => {
-                  void submitTransaction();
-                }}
-                className={`flex-1 rounded-xl px-4 py-3 ${
-                  canConfirm && !submitting
-                    ? "bg-brand-600 active:bg-brand-700"
-                    : "bg-brand-500/50"
-                }`}
-              >
-                {submitting ? (
-                  <ActivityIndicator color="#ffffff" />
-                ) : (
-                  <Text className="text-center text-sm font-semibold text-white">
-                    Confirm
-                  </Text>
-                )}
-              </Pressable>
-            </View>
-            </>
+              </>
             )}
 
             {completedTxn ? (
@@ -1064,14 +1103,18 @@ export default function HomeScreen() {
                     }`}
                   >
                     <Ionicons
-                      name={completedTxn.payLater ? "time-outline" : "checkmark"}
+                      name={
+                        completedTxn.payLater ? "time-outline" : "checkmark"
+                      }
                       size={32}
                       color={completedTxn.payLater ? "#b45309" : "#059669"}
                     />
                   </View>
                   <Text
                     className={`mt-2 text-sm font-semibold ${
-                      completedTxn.payLater ? "text-amber-700" : "text-emerald-700"
+                      completedTxn.payLater
+                        ? "text-amber-700"
+                        : "text-emerald-700"
                     }`}
                   >
                     {completedTxn.payLater
@@ -1103,10 +1146,16 @@ export default function HomeScreen() {
                   </Text>
                   {completedTxn.customer ? (
                     <>
-                      <Text className="mt-0.5 text-sm font-semibold text-slate-900" numberOfLines={1}>
+                      <Text
+                        className="mt-0.5 text-sm font-semibold text-slate-900"
+                        numberOfLines={1}
+                      >
                         {completedTxn.customer.cus_name}
                       </Text>
-                      <Text className="text-[11px] text-slate-500" numberOfLines={1}>
+                      <Text
+                        className="text-[11px] text-slate-500"
+                        numberOfLines={1}
+                      >
                         {completedTxn.customer.cus_code}
                         {completedTxn.customer.cus_contactno
                           ? ` · ${completedTxn.customer.cus_contactno}`
@@ -1141,7 +1190,10 @@ export default function HomeScreen() {
                         className="flex-row py-1"
                       >
                         <View className="flex-1 pr-2">
-                          <Text className="text-sm text-slate-900" numberOfLines={1}>
+                          <Text
+                            className="text-sm text-slate-900"
+                            numberOfLines={1}
+                          >
                             {l.product.wr_desc}
                           </Text>
                           <Text className="text-[11px] text-slate-500">
@@ -1230,6 +1282,7 @@ export default function HomeScreen() {
             ) : null}
           </View>
         </View>
+
       </Modal>
 
       <Modal

@@ -1,4 +1,7 @@
-import { RowDataPacket, pool } from '../config/database';
+import { pool } from '../config/database';
+
+/* Seeding disabled — using actual data.
+import { RowDataPacket } from '../config/database';
 import { createBranch, branchExists } from '../models/branchModel';
 
 const BRANCHES: Array<{ branch_id: string; branch_name: string; branch_address: string }> = [
@@ -17,40 +20,10 @@ const resolveSeederId = async (): Promise<number | null> => {
   );
   return (rows[0]?.id as number | undefined) ?? null;
 };
+*/
 
 const run = async (): Promise<void> => {
-  const createdBy = await resolveSeederId();
-  if (createdBy === null) {
-    console.warn('No owner account found — branches will be created with created_by = NULL.');
-  }
-
-  let created = 0;
-  let skipped = 0;
-
-  for (const b of BRANCHES) {
-    if (await branchExists(b.branch_id)) {
-      console.log(`Skip: branch '${b.branch_id}' already exists.`);
-      skipped += 1;
-      continue;
-    }
-
-    await createBranch({
-      branch_id: b.branch_id,
-      branch_name: b.branch_name,
-      branch_address: b.branch_address,
-      branch_lat: randomLat(),
-      branch_lng: randomLng(),
-      contact_number: null,
-      description: null,
-      is_active: true,
-      created_by: createdBy,
-    });
-
-    console.log(`Created: ${b.branch_id} — ${b.branch_name}`);
-    created += 1;
-  }
-
-  console.log(`\nDone. ${created} created, ${skipped} skipped.`);
+  console.log('seedBranches is disabled — using actual data.');
   await pool.end();
 };
 

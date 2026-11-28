@@ -8,6 +8,7 @@ import {
   findTransactionByDocno,
   listPendingDeliveries,
   listPendingPickups,
+  listTodayTransactions,
   listTransactionDetails,
   listTransactions,
   updateSale,
@@ -20,6 +21,7 @@ import {
   type UpdateSaleInput,
   type WthStatus,
 } from '../models/salesModel';
+import { hasModule } from '../services/permissions';
 
 const VALID_STATUSES: WthStatus[] = ['C', 'P', 'D'];
 const VALID_BAL_STATUSES: BalanceStatus[] = ['PD', 'UP'];
@@ -41,6 +43,24 @@ export const listTransactionsHandler = async (
     return;
   }
   const transactions = await listTransactions(branchFilter);
+  res.json({ transactions });
+};
+
+export const listTodayTransactionsHandler = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ message: 'Unauthorized' });
+    return;
+  }
+  const branchFilter =
+    req.user.role === 'owner' ? null : req.user.contract?.branch_id ?? null;
+  if (req.user.role !== 'owner' && !branchFilter) {
+    res.json({ transactions: [] });
+    return;
+  }
+  const transactions = await listTodayTransactions(branchFilter);
   res.json({ transactions });
 };
 
@@ -225,7 +245,26 @@ export const createTransactionHandler = async (
     payoption?: unknown;
     lines?: unknown;
     paylater?: unknown;
+    date?: unknown;
   };
+
+  let date: string | null = null;
+  if (body.date !== undefined && body.date !== null && body.date !== '') {
+    if (typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date)) {
+      res.status(400).json({ message: 'date must be YYYY-MM-DD' });
+      return;
+    }
+    if (!hasModule(req.user.modules, 'water.pos.backdate')) {
+      res.status(403).json({ message: "Forbidden: missing module 'water.pos.backdate'" });
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    if (body.date > today) {
+      res.status(400).json({ message: 'date cannot be in the future' });
+      return;
+    }
+    date = body.date;
+  }
 
   if (!VALID_TYPES.includes(body.type as TxnType)) {
     res.status(400).json({ message: `type must be one of ${VALID_TYPES.join(', ')}` });
@@ -298,6 +337,7 @@ export const createTransactionHandler = async (
     userid: req.user.id,
     lines,
     paylater,
+    date,
   };
 
   const created = await createTransaction(input);
@@ -387,7 +427,7 @@ export const collectPaymentHandler = async (
     return;
   }
 
-  const raw = (req.body ?? {}) as { amount?: unknown };
+  const raw = (req.body ?? {}) as { amount?: unknown; payoption?: unknown };
   const amount = Number(raw.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
     res.status(400).json({ message: 'amount must be a positive number' });
@@ -395,7 +435,18 @@ export const collectPaymentHandler = async (
   }
   const rounded = Number(amount.toFixed(2));
 
-  const result = await collectPayment(docno, rounded);
+  let payoption: PayOption | null = null;
+  if (raw.payoption !== undefined && raw.payoption !== null && raw.payoption !== '') {
+    if (!VALID_PAYMENTS.includes(raw.payoption as PayOption)) {
+      res.status(400).json({
+        message: `payoption must be one of ${VALID_PAYMENTS.join(', ')}`,
+      });
+      return;
+    }
+    payoption = raw.payoption as PayOption;
+  }
+
+  const result = await collectPayment(docno, rounded, payoption);
   if (!result.ok) {
     if (result.reason === 'not_found') {
       res.status(404).json({ message: 'Transaction not found' });

@@ -1,7 +1,4 @@
-import bcrypt from 'bcryptjs';
 import { pool } from '../config/database';
-import { createUser, findUserByEmail, roleExists } from '../models/userModel';
-import { ROLE_TO_DEFAULT_GROUP } from '../config/modules';
 
 export interface SeedUserConfig {
   role: string;
@@ -11,7 +8,12 @@ export interface SeedUserConfig {
   lastNameEnv: string;
 }
 
-export const seedUser = async (config: SeedUserConfig): Promise<void> => {
+/* Seeding disabled — using actual data.
+import bcrypt from 'bcryptjs';
+import { createUser, findUserByEmail, roleExists } from '../models/userModel';
+import { ROLE_TO_DEFAULT_GROUP } from '../config/modules';
+
+export const seedUserOriginal = async (config: SeedUserConfig): Promise<void> => {
   const email = process.env[config.emailEnv];
   const password = process.env[config.passwordEnv];
   const firstName = process.env[config.firstNameEnv] ?? config.role;
@@ -55,6 +57,11 @@ export const seedUser = async (config: SeedUserConfig): Promise<void> => {
   console.log(
     `Seeded ${config.role} account: ${email} (id=${id}), default group=${defaultGroup ?? 'none'}`
   );
+};
+*/
+
+export const seedUser = async (config: SeedUserConfig): Promise<void> => {
+  console.log(`seedUser (${config.role}) is disabled — using actual data.`);
 };
 
 export const runSeed = (config: SeedUserConfig): void => {

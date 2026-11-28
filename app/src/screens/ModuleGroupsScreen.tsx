@@ -134,16 +134,7 @@ export default function ModuleGroupsScreen() {
                   {item.modules.length === 1 ? "" : "s"}
                 </Text>
               </View>
-              <View className="flex-row items-center gap-2">
-                {item.is_reserved ? (
-                  <View className="rounded-full bg-amber-100 px-2 py-0.5">
-                    <Text className="text-[10px] font-semibold uppercase text-amber-700">
-                      reserved
-                    </Text>
-                  </View>
-                ) : null}
-                <Ionicons name="chevron-forward" size={18} color="#94a3b8" />
-              </View>
+              <Ionicons name="chevron-forward" size={18} color="#94a3b8" />
             </View>
             <View className="mt-3 flex-row flex-wrap gap-1.5">
               {item.modules.slice(0, 8).map((m) => (

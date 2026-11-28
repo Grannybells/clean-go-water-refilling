@@ -1,5 +1,7 @@
-import bcrypt from 'bcryptjs';
 import { pool } from '../config/database';
+
+/* Seeding disabled — using actual data.
+import bcrypt from 'bcryptjs';
 import { createUser, findUserByEmail, roleExists } from '../models/userModel';
 import { ROLE_TO_DEFAULT_GROUP } from '../config/modules';
 
@@ -21,7 +23,7 @@ const USERS: SeedUser[] = [
   { role: 'staff',    email: 'staff4@example.com',    firstName: 'Staff',    lastName: 'Four' },
 ];
 
-const run = async (): Promise<void> => {
+const runOriginal = async (): Promise<void> => {
   const password = process.env.SEED_USERS_PASSWORD ?? 'changeme123';
   const passwordHash = await bcrypt.hash(password, 10);
 
@@ -57,6 +59,12 @@ const run = async (): Promise<void> => {
   }
 
   console.log(`\nDone. ${created} created, ${skipped} skipped. Password: ${password}`);
+  await pool.end();
+};
+*/
+
+const run = async (): Promise<void> => {
+  console.log('seedUsers is disabled — using actual data.');
   await pool.end();
 };
 

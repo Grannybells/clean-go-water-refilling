@@ -14,7 +14,6 @@ import CustomerFormModal from "@/components/CustomerFormModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
 import { listCustomers } from "@/lib/customers";
-import { formatPeso } from "@/lib/products";
 import type { Customer } from "@/types/customer";
 
 const COLS = {
@@ -22,7 +21,6 @@ const COLS = {
   type: 0.9,
   contact: 1.6,
   address: 2.4,
-  balance: 1.3,
 };
 
 export default function CustomersScreen() {
@@ -95,11 +93,10 @@ export default function CustomersScreen() {
     });
   }, [customers, query]);
 
-  const totals = useMemo(() => {
-    let balance = 0;
-    for (const c of visible) balance += Number(c.balance_due) || 0;
-    return { count: visible.length, balance };
-  }, [visible]);
+  const totals = useMemo(
+    () => ({ count: visible.length }),
+    [visible],
+  );
 
   if (loading) {
     return (
@@ -151,15 +148,9 @@ export default function CustomersScreen() {
         </Text>
         <Text
           style={{ flex: COLS.address }}
-          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+          className="text-xs font-semibold uppercase tracking-wide text-slate-500"
         >
           Address
-        </Text>
-        <Text
-          style={{ flex: COLS.balance }}
-          className="text-right text-xs font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Balance
         </Text>
       </View>
 
@@ -186,7 +177,6 @@ export default function CustomersScreen() {
         }
         renderItem={({ item, index }) => {
           const zebra = index % 2 === 0 ? "bg-white" : "bg-slate-50";
-          const owes = Number(item.balance_due) > 0;
           return (
             <Pressable
               onPress={() => openEdit(item)}
@@ -215,19 +205,10 @@ export default function CustomersScreen() {
               </Text>
               <Text
                 style={{ flex: COLS.address }}
-                className="pr-2 text-sm text-slate-700"
+                className="text-sm text-slate-700"
                 numberOfLines={1}
               >
                 {item.cus_address ?? "—"}
-              </Text>
-              <Text
-                style={{ flex: COLS.balance }}
-                className={`text-right text-sm font-semibold ${
-                  owes ? "text-rose-600" : "text-slate-400"
-                }`}
-                numberOfLines={1}
-              >
-                {owes ? formatPeso(Number(item.balance_due)) : ""}
               </Text>
             </Pressable>
           );
@@ -235,18 +216,9 @@ export default function CustomersScreen() {
       />
 
       <View className="border-t border-slate-200 bg-white px-4 py-3">
-        <View className="flex-row items-baseline justify-between">
-          <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Customers ({totals.count})
-          </Text>
-          <Text
-            className={`text-lg font-bold ${
-              totals.balance > 0 ? "text-rose-600" : "text-slate-400"
-            }`}
-          >
-            {formatPeso(totals.balance)}
-          </Text>
-        </View>
+        <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">
+          Customers ({totals.count})
+        </Text>
       </View>
 
       {canCreate ? (

@@ -13,15 +13,19 @@ import {
   View,
 } from "react-native";
 
+import DatePickerModal from "@/components/DatePickerModal";
+import LineChart from "@/components/LineChart";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
-import { formatDateTime } from "@/lib/dates";
+import { formatDate, formatDateTime, todayISODate } from "@/lib/dates";
 import { formatPeso } from "@/lib/products";
 import {
   closeDelivery,
   closePickup,
   collectSalePayment,
+  getTodayTransaction,
   getTransaction,
+  listTodayTransactions,
   listTransactions,
   type TxnDetail,
   type TxnHeader,
@@ -74,29 +78,53 @@ function balanceClasses(bs: string): string {
 }
 
 const COLS = {
-  date: 1.9,
-  doc: 1.9,
+  date: 1.5,
+  doc: 1.5,
+  customer: 2.0,
   type: 0.9,
-  status: 1.2,
-  paid: 1.1,
+  status: 1.1,
+  paid: 1.0,
   pay: 0.9,
-  balance: 1.3,
+  balance: 1.2,
   amount: 1.3,
 };
 
-export default function SalesScreen() {
+type Scope = "all" | "today";
+
+function monthStartISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
+function shiftISODays(iso: string, delta: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const date = new Date(y, (m ?? 1) - 1, d ?? 1);
+  date.setDate(date.getDate() + delta);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export default function SalesScreen({ scope = "all" }: { scope?: Scope } = {}) {
   const { hasModule } = useAuth();
-  const canEdit = hasModule("water.sales.edit");
+  const canEdit = scope === "today" && hasModule("water.transaction.edit");
   const [rows, setRows] = useState<TxnHeader[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"ALL" | "WI" | "PU" | "DL">("ALL");
+  const [from, setFrom] = useState<string>(monthStartISO());
+  const [to, setTo] = useState<string>(todayISODate());
+  const [rangePickerOpen, setRangePickerOpen] = useState(false);
+  const [chartSeries, setChartSeries] = useState<"ALL" | "WI" | "PU" | "DL">(
+    "ALL",
+  );
   const [selected, setSelected] = useState<TxnWithDetails | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [collectOpen, setCollectOpen] = useState(false);
   const [collectInput, setCollectInput] = useState("");
+  const [collectPayOption, setCollectPayOption] = useState<
+    "CS" | "QR" | "GC" | "CR" | null
+  >(null);
   const [collectError, setCollectError] = useState<string | null>(null);
   const [collecting, setCollecting] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -144,8 +172,7 @@ export default function SalesScreen() {
     setClosing(true);
     setCloseError(null);
     try {
-      const updater =
-        closeMode === "pickup" ? closePickup : closeDelivery;
+      const updater = closeMode === "pickup" ? closePickup : closeDelivery;
       const updatedHeader = await updater(selected.header.wth_docno, payload);
       const refreshed = {
         ...selected.header,
@@ -170,28 +197,46 @@ export default function SalesScreen() {
   function openCollect() {
     if (!selected) return;
     setCollectInput(String(Number(selected.header.wth_balanceamt) || 0));
+    setCollectPayOption(null);
     setCollectError(null);
     setCollectOpen(true);
   }
 
+  function pressCollectNumpad(key: string) {
+    if (collecting) return;
+    setCollectError(null);
+    setCollectInput((prev) => {
+      if (key === "⌫") return prev.slice(0, -1);
+      if (key === "00") return prev === "" || prev === "0" ? "0" : prev + "00";
+      if (key === ".") {
+        if (prev.includes(".")) return prev;
+        return prev === "" ? "0." : prev + ".";
+      }
+      if (prev === "0") return key;
+      return prev + key;
+    });
+  }
+
   async function submitCollect() {
     if (!selected) return;
-    const amount = Number(collectInput);
+    const tendered = Number(collectInput);
     const balance = Number(selected.header.wth_balanceamt) || 0;
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isFinite(tendered) || tendered <= 0) {
       setCollectError("Enter a positive amount.");
       return;
     }
-    if (amount > balance) {
-      setCollectError(`Amount exceeds outstanding balance (${balance}).`);
+    if (!collectPayOption) {
+      setCollectError("Select a payment method.");
       return;
     }
+    const toCollect = Math.min(tendered, balance);
     setCollecting(true);
     setCollectError(null);
     try {
       const updated = await collectSalePayment(
         selected.header.wth_docno,
-        Number(amount.toFixed(2)),
+        Number(toCollect.toFixed(2)),
+        collectPayOption,
       );
       setSelected({ header: updated, details: selected.details });
       setRows((prev) =>
@@ -210,11 +255,13 @@ export default function SalesScreen() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      setRows(await listTransactions());
+      const fetcher =
+        scope === "today" ? listTodayTransactions : listTransactions;
+      setRows(await fetcher());
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not load sales.");
     }
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
     void (async () => {
@@ -236,22 +283,73 @@ export default function SalesScreen() {
     setRefreshing(false);
   }
 
+  const inRange = useCallback(
+    (iso: string | null | undefined): boolean => {
+      if (scope !== "all") return true;
+      if (!iso) return false;
+      const d = String(iso).slice(0, 10);
+      return d >= from && d <= to;
+    },
+    [scope, from, to],
+  );
+
+  const rangedRows = useMemo(
+    () => (scope === "all" ? rows.filter((r) => inRange(r.wth_date)) : rows),
+    [rows, inRange, scope],
+  );
+
   const totals = useMemo(() => {
     let count = 0;
     let amount = 0;
     let balance = 0;
-    for (const r of rows) {
+    for (const r of rangedRows) {
       if (filter !== "ALL" && r.wth_type !== filter) continue;
       count += 1;
       amount += Number(r.wth_totalamt) || 0;
       balance += Number(r.wth_balanceamt) || 0;
     }
     return { count, amount, balance };
-  }, [rows, filter]);
+  }, [rangedRows, filter]);
+
+  const dashboard = useMemo(() => {
+    type DayBuckets = { ALL: number; WI: number; PU: number; DL: number };
+    const byDay = new Map<string, DayBuckets>();
+    const byType: Record<"WI" | "PU" | "DL", number> = { WI: 0, PU: 0, DL: 0 };
+    let paidCount = 0;
+    let unpaidCount = 0;
+    for (const r of rangedRows) {
+      const day = String(r.wth_date).slice(0, 10);
+      const amt = Number(r.wth_totalamt) || 0;
+      const bucket = byDay.get(day) ?? { ALL: 0, WI: 0, PU: 0, DL: 0 };
+      bucket.ALL += amt;
+      if (r.wth_type in byType) {
+        const k = r.wth_type as "WI" | "PU" | "DL";
+        bucket[k] += amt;
+        byType[k] += amt;
+      }
+      byDay.set(day, bucket);
+      if (r.wth_balancestatus === "UP") unpaidCount += 1;
+      else paidCount += 1;
+    }
+    const days: Array<{ day: string } & DayBuckets> = [];
+    let cursor = from;
+    while (cursor <= to) {
+      const b = byDay.get(cursor) ?? { ALL: 0, WI: 0, PU: 0, DL: 0 };
+      days.push({ day: cursor, ...b });
+      cursor = shiftISODays(cursor, 1);
+      if (days.length > 120) break;
+    }
+    const maxDay = days.reduce((m, x) => Math.max(m, x.ALL), 0);
+    const typeTotal = byType.WI + byType.PU + byType.DL;
+    return { days, maxDay, byType, typeTotal, paidCount, unpaidCount };
+  }, [rangedRows, from, to]);
 
   const visible = useMemo(
-    () => (filter === "ALL" ? rows : rows.filter((r) => r.wth_type === filter)),
-    [rows, filter],
+    () =>
+      filter === "ALL"
+        ? rangedRows
+        : rangedRows.filter((r) => r.wth_type === filter),
+    [rangedRows, filter],
   );
 
   async function openDetail(docno: string) {
@@ -262,7 +360,10 @@ export default function SalesScreen() {
       details: [],
     });
     try {
-      const txn = await getTransaction(docno);
+      const txn =
+        scope === "today"
+          ? await getTodayTransaction(docno)
+          : await getTransaction(docno);
       setSelected(txn);
     } catch (err) {
       setDetailError(
@@ -281,25 +382,42 @@ export default function SalesScreen() {
     );
   }
 
+  function applyPreset(preset: "today" | "7d" | "30d" | "month") {
+    const today = todayISODate();
+    if (preset === "today") {
+      setFrom(today);
+      setTo(today);
+    } else if (preset === "7d") {
+      setFrom(shiftISODays(today, -6));
+      setTo(today);
+    } else if (preset === "30d") {
+      setFrom(shiftISODays(today, -29));
+      setTo(today);
+    } else {
+      setFrom(monthStartISO());
+      setTo(today);
+    }
+  }
+
   return (
     <View className="flex-1 bg-brand-50">
       <View className="border-b border-slate-200 bg-white px-4 py-3">
         <View className="flex-row items-center justify-between gap-2">
-          <View className="flex-1 flex-row gap-2">
+          <View className="flex-row gap-2">
             {(["ALL", "WI", "PU", "DL"] as const).map((k) => {
               const active = filter === k;
               return (
                 <Pressable
                   key={k}
                   onPress={() => setFilter(k)}
-                  className={`rounded-full px-3.5 py-2 ${
+                  className={`rounded-full px-3 py-1.5 ${
                     active
                       ? "bg-brand-600"
                       : "border border-slate-200 bg-white active:bg-slate-100"
                   }`}
                 >
                   <Text
-                    className={`text-sm font-semibold ${
+                    className={`text-xs font-semibold ${
                       active ? "text-white" : "text-slate-700"
                     }`}
                   >
@@ -309,67 +427,57 @@ export default function SalesScreen() {
               );
             })}
           </View>
-          <Pressable
-            onPress={() => router.push("/pos")}
-            className="flex-row items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 active:bg-brand-100"
-          >
-            <Ionicons name="add" size={15} color="#1858b8" />
-            <Text className="text-sm font-semibold text-brand-700">
-              New Order
-            </Text>
-          </Pressable>
-        </View>
-      </View>
+          <View className="flex-row gap-2">
+            {scope === "all" ? (
+              <View className="flex-row gap-1.5">
+                {(
+                  [
+                    ["today", "Today"],
+                    ["7d", "7d"],
+                    ["30d", "30d"],
+                    ["month", "Month"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <Pressable
+                    key={key}
+                    onPress={() => applyPreset(key)}
+                    className="rounded-full border border-slate-200 bg-white px-2.5 py-1.5 active:bg-slate-100"
+                  >
+                    <Text className="text-xs font-semibold text-slate-600">
+                      {label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
 
-      <View className="flex-row border-b border-slate-200 bg-slate-100 px-3 py-2">
-        <Text
-          style={{ flex: COLS.doc }}
-          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Doc #
-        </Text>
-        <Text
-          style={{ flex: COLS.date }}
-          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Date
-        </Text>
-        <Text
-          style={{ flex: COLS.type }}
-          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Type
-        </Text>
-        <Text
-          style={{ flex: COLS.status }}
-          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Status
-        </Text>
-        <Text
-          style={{ flex: COLS.paid }}
-          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Paid
-        </Text>
-        <Text
-          style={{ flex: COLS.pay }}
-          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Pay
-        </Text>
-        <Text
-          style={{ flex: COLS.balance }}
-          className="pr-2 text-right text-xs font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Balance
-        </Text>
-        <Text
-          style={{ flex: COLS.amount }}
-          className="text-right text-xs font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Amount
-        </Text>
+            {scope === "all" ? (
+              <Pressable
+                onPress={() => setRangePickerOpen(true)}
+                className="flex-row items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1.5 active:bg-brand-100"
+              >
+                <Ionicons name="calendar-outline" size={13} color="#1858b8" />
+                <Text className="text-xs font-semibold text-brand-700">
+                  {from === to
+                    ? formatDate(from)
+                    : `${formatDate(from)} — ${formatDate(to)}`}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {scope === "today" ? (
+              <Pressable
+                onPress={() => router.push("/pos")}
+                className="flex-row items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 active:bg-brand-100"
+              >
+                <Ionicons name="add" size={15} color="#1858b8" />
+                <Text className="text-sm font-semibold text-brand-700">
+                  New Order
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
       </View>
 
       <FlatList
@@ -379,11 +487,261 @@ export default function SalesScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
         }
         ListHeaderComponent={
-          error ? (
-            <View className="m-3 rounded-xl border border-red-200 bg-red-50 p-3">
-              <Text className="text-sm text-red-700">{error}</Text>
+          <View>
+            {error ? (
+              <View className="m-3 rounded-xl border border-red-200 bg-red-50 p-3">
+                <Text className="text-sm text-red-700">{error}</Text>
+              </View>
+            ) : null}
+            {scope === "all" ? (
+              <View className="gap-3 p-3">
+                <View className="flex-row flex-wrap gap-2">
+                  <View className="min-w-[48%] flex-1 rounded-xl border border-slate-200 bg-white p-3">
+                    <Text className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                      Total sales
+                    </Text>
+                    <Text className="text-lg font-bold text-slate-900">
+                      {formatPeso(totals.amount)}
+                    </Text>
+                    <Text className="text-[11px] text-slate-500">
+                      {totals.count} transactions
+                    </Text>
+                  </View>
+                  <View className="min-w-[48%] flex-1 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                    <Text className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+                      Total gross
+                    </Text>
+                    <Text className="text-lg font-bold text-emerald-700">
+                      {formatPeso(totals.amount - totals.balance)}
+                    </Text>
+                    <Text className="text-[11px] text-emerald-600">
+                      Collected
+                    </Text>
+                  </View>
+                  <View
+                    className={`min-w-[48%] flex-1 rounded-xl border p-3 ${
+                      totals.balance > 0
+                        ? "border-rose-200 bg-rose-50"
+                        : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <Text
+                      className={`text-[10px] font-semibold uppercase tracking-wide ${
+                        totals.balance > 0 ? "text-rose-700" : "text-slate-500"
+                      }`}
+                    >
+                      Total balance
+                    </Text>
+                    <Text
+                      className={`text-lg font-bold ${
+                        totals.balance > 0 ? "text-rose-700" : "text-slate-400"
+                      }`}
+                    >
+                      {formatPeso(totals.balance)}
+                    </Text>
+                    <Text
+                      className={`text-[11px] ${
+                        totals.balance > 0 ? "text-rose-600" : "text-slate-500"
+                      }`}
+                    >
+                      Outstanding
+                    </Text>
+                  </View>
+                  <View className="min-w-[48%] flex-1 rounded-xl border border-slate-200 bg-white p-3">
+                    <Text className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                      Paid / Unpaid
+                    </Text>
+                    <Text className="text-lg font-bold text-slate-900">
+                      {dashboard.paidCount}
+                      <Text className="text-sm text-slate-400"> / </Text>
+                      <Text className="text-rose-600">
+                        {dashboard.unpaidCount}
+                      </Text>
+                    </Text>
+                    <View className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                      <View
+                        className="h-full bg-emerald-500"
+                        style={{
+                          width: `${
+                            dashboard.paidCount + dashboard.unpaidCount > 0
+                              ? (dashboard.paidCount /
+                                  (dashboard.paidCount +
+                                    dashboard.unpaidCount)) *
+                                100
+                              : 0
+                          }%`,
+                        }}
+                      />
+                    </View>
+                  </View>
+                </View>
+
+                <View className="rounded-xl border border-slate-200 bg-white p-3">
+                  <View className="mb-2 flex-row items-center justify-between">
+                    <Text className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                      Sales by day
+                    </Text>
+                    <Text className="text-[10px] text-slate-400">
+                      peak {formatPeso(dashboard.maxDay)}
+                    </Text>
+                  </View>
+                  <View className="mb-2 flex-row gap-1.5">
+                    {(
+                      [
+                        ["ALL", "All", "#1858b8"],
+                        ["WI", "Walk-in", "#10b981"],
+                        ["PU", "Pickup", "#d97706"],
+                        ["DL", "Delivery", "#0284c7"],
+                      ] as const
+                    ).map(([key, label, color]) => {
+                      const active = chartSeries === key;
+                      return (
+                        <Pressable
+                          key={key}
+                          onPress={() => setChartSeries(key)}
+                          className={`flex-row items-center gap-1 rounded-full border px-2 py-1 ${
+                            active
+                              ? "border-slate-300 bg-slate-100"
+                              : "border-slate-200 bg-white active:bg-slate-50"
+                          }`}
+                        >
+                          <View
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: 4,
+                              backgroundColor: color,
+                            }}
+                          />
+                          <Text
+                            className={`text-[11px] font-semibold ${
+                              active ? "text-slate-800" : "text-slate-600"
+                            }`}
+                          >
+                            {label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <LineChart
+                    series={[
+                      {
+                        color:
+                          chartSeries === "ALL"
+                            ? "#1858b8"
+                            : chartSeries === "WI"
+                              ? "#10b981"
+                              : chartSeries === "PU"
+                                ? "#d97706"
+                                : "#0284c7",
+                        data: dashboard.days.map((d) => ({
+                          label: d.day.slice(5),
+                          value: d[chartSeries],
+                        })),
+                      },
+                    ]}
+                  />
+                </View>
+
+                <View className="rounded-xl border border-slate-200 bg-white p-3">
+                  <Text className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
+                    By order type
+                  </Text>
+                  {(
+                    [
+                      ["WI", "Walk-in", "bg-brand-500"],
+                      ["PU", "Pickup", "bg-amber-500"],
+                      ["DL", "Delivery", "bg-sky-500"],
+                    ] as const
+                  ).map(([k, label, color]) => {
+                    const amt = dashboard.byType[k];
+                    const pct =
+                      dashboard.typeTotal > 0
+                        ? (amt / dashboard.typeTotal) * 100
+                        : 0;
+                    return (
+                      <View key={k} className="mb-2 last:mb-0">
+                        <View className="flex-row items-center justify-between">
+                          <Text className="text-xs font-medium text-slate-700">
+                            {label}
+                          </Text>
+                          <Text className="text-xs font-semibold text-slate-800">
+                            {formatPeso(amt)}{" "}
+                            <Text className="text-[10px] text-slate-400">
+                              ({pct.toFixed(0)}%)
+                            </Text>
+                          </Text>
+                        </View>
+                        <View className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
+                          <View
+                            className={`h-full ${color}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+            <View className="flex-row border-b border-slate-200 bg-slate-100 px-3 py-2">
+              <Text
+                style={{ flex: COLS.doc }}
+                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Doc #
+              </Text>
+              <Text
+                style={{ flex: COLS.date }}
+                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Date
+              </Text>
+              <Text
+                style={{ flex: COLS.customer }}
+                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Customer
+              </Text>
+              <Text
+                style={{ flex: COLS.type }}
+                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Type
+              </Text>
+              <Text
+                style={{ flex: COLS.status }}
+                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Status
+              </Text>
+              <Text
+                style={{ flex: COLS.paid }}
+                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Paid
+              </Text>
+              <Text
+                style={{ flex: COLS.pay }}
+                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Pay
+              </Text>
+              <Text
+                style={{ flex: COLS.amount }}
+                className="pr-2 text-right text-xs font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Amount
+              </Text>
+              <Text
+                style={{ flex: COLS.balance }}
+                className="text-right text-xs font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Balance
+              </Text>
             </View>
-          ) : undefined
+          </View>
         }
         ListEmptyComponent={
           <View className="mt-16 items-center">
@@ -411,7 +769,14 @@ export default function SalesScreen() {
                 className="pr-2 text-sm text-slate-700"
                 numberOfLines={1}
               >
-                {formatDateTime(item.wth_datecreated)}
+                {formatDate(item.wth_date)}
+              </Text>
+              <Text
+                style={{ flex: COLS.customer }}
+                className="pr-2 text-sm text-slate-700"
+                numberOfLines={1}
+              >
+                {item.customer_name ?? item.wth_cuscode ?? "—"}
               </Text>
               <Text
                 style={{ flex: COLS.type }}
@@ -420,37 +785,25 @@ export default function SalesScreen() {
               >
                 {TYPE_LABEL[item.wth_type] ?? item.wth_type}
               </Text>
-              <View style={{ flex: COLS.status }} className="pr-2">
-                <View
-                  className={`self-start rounded-full px-2.5 py-1 ${statusCls.split(" ")[0]}`}
-                >
-                  <Text
-                    className={`text-sm font-semibold ${statusCls.split(" ")[1]}`}
-                  >
-                    {STATUS_LABEL[item.wth_status] ?? item.wth_status}
-                  </Text>
-                </View>
-              </View>
-              <View style={{ flex: COLS.paid }} className="pr-2">
-                <View
-                  className={`self-start rounded-full px-2.5 py-1 ${
-                    item.wth_balancestatus === "UP"
-                      ? "bg-rose-100"
-                      : "bg-emerald-100"
-                  }`}
-                >
-                  <Text
-                    className={`text-sm font-semibold ${
-                      item.wth_balancestatus === "UP"
-                        ? "text-rose-700"
-                        : "text-emerald-700"
-                    }`}
-                  >
-                    {BALANCE_LABEL[item.wth_balancestatus] ??
-                      item.wth_balancestatus}
-                  </Text>
-                </View>
-              </View>
+              <Text
+                style={{ flex: COLS.status }}
+                className={`pr-2 text-sm font-semibold ${statusCls.split(" ")[1]}`}
+                numberOfLines={1}
+              >
+                {STATUS_LABEL[item.wth_status] ?? item.wth_status}
+              </Text>
+              <Text
+                style={{ flex: COLS.paid }}
+                className={`pr-2 text-sm font-semibold ${
+                  item.wth_balancestatus === "UP"
+                    ? "text-rose-700"
+                    : "text-emerald-700"
+                }`}
+                numberOfLines={1}
+              >
+                {BALANCE_LABEL[item.wth_balancestatus] ??
+                  item.wth_balancestatus}
+              </Text>
               <Text
                 style={{ flex: COLS.pay }}
                 className="pr-2 text-sm text-slate-700"
@@ -461,52 +814,75 @@ export default function SalesScreen() {
                   : "—"}
               </Text>
               <Text
+                style={{ flex: COLS.amount }}
+                className="pr-2 text-right text-sm font-semibold text-slate-900"
+                numberOfLines={1}
+              >
+                {formatPeso(Number(item.wth_totalamt) || 0)}
+              </Text>
+              <Text
                 style={{ flex: COLS.balance }}
-                className="pr-2 text-right text-sm font-semibold text-rose-600"
+                className="text-right text-sm font-semibold text-rose-600"
                 numberOfLines={1}
               >
                 {item.wth_balancestatus === "UP"
                   ? formatPeso(Number(item.wth_balanceamt) || 0)
                   : ""}
               </Text>
-              <Text
-                style={{ flex: COLS.amount }}
-                className="text-right text-sm font-semibold text-slate-900"
-                numberOfLines={1}
-              >
-                {formatPeso(Number(item.wth_totalamt) || 0)}
-              </Text>
             </Pressable>
           );
         }}
       />
 
-      <View className="border-t border-slate-200 bg-white px-4 py-3">
-        <View className="flex-row items-baseline justify-between">
-          <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Total sales ({totals.count})
-          </Text>
-          <Text className="text-lg font-bold text-slate-900">
-            {formatPeso(totals.amount)}
-          </Text>
+      {scope === "today" ? (
+        <View className="border-t border-slate-200 bg-white px-4 py-3">
+          <View className="flex-row items-baseline justify-between">
+            <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">
+              Total sales ({totals.count})
+            </Text>
+            <Text className="text-lg font-bold text-slate-900">
+              {formatPeso(totals.amount)}
+            </Text>
+          </View>
+          <View className="mt-1 flex-row items-baseline justify-between">
+            <Text
+              className={`text-sm font-semibold uppercase tracking-wide ${
+                totals.balance > 0 ? "text-rose-600" : "text-slate-500"
+              }`}
+            >
+              Total balance
+            </Text>
+            <Text
+              className={`text-lg font-bold ${
+                totals.balance > 0 ? "text-rose-600" : "text-slate-400"
+              }`}
+            >
+              {formatPeso(totals.balance)}
+            </Text>
+          </View>
+          <View className="mt-1 flex-row items-baseline justify-between">
+            <Text className="text-sm font-semibold uppercase tracking-wide text-emerald-600">
+              Total gross
+            </Text>
+            <Text className="text-lg font-bold text-emerald-600">
+              {formatPeso(totals.amount - totals.balance)}
+            </Text>
+          </View>
         </View>
-        <View className="mt-1 flex-row items-baseline justify-between">
-          <Text
-            className={`text-sm font-semibold uppercase tracking-wide ${
-              totals.balance > 0 ? "text-rose-600" : "text-slate-500"
-            }`}
-          >
-            Total balance
-          </Text>
-          <Text
-            className={`text-lg font-bold ${
-              totals.balance > 0 ? "text-rose-600" : "text-slate-400"
-            }`}
-          >
-            {formatPeso(totals.balance)}
-          </Text>
-        </View>
-      </View>
+      ) : null}
+
+      <DatePickerModal
+        visible={rangePickerOpen}
+        mode="range"
+        rangeValue={{ from, to }}
+        title="Date range"
+        maxDate={todayISODate()}
+        onClose={() => setRangePickerOpen(false)}
+        onSelectRange={({ from: f, to: t }) => {
+          setFrom(f);
+          setTo(t);
+        }}
+      />
 
       <Modal
         visible={selected !== null}
@@ -534,7 +910,10 @@ export default function SalesScreen() {
                     #{selected.header.wth_docno}
                   </Text>
                   <Text className="text-[11px] text-slate-500">
-                    {formatDateTime(selected.header.wth_datecreated)}
+                    {formatDate(selected.header.wth_date)}
+                  </Text>
+                  <Text className="text-[10px] text-slate-400">
+                    Entered {formatDateTime(selected.header.wth_datecreated)}
                   </Text>
                   {selected.header.wth_cuscode ? (
                     <Text className="text-[11px] text-slate-500">
@@ -627,6 +1006,14 @@ export default function SalesScreen() {
                           >
                             {d.wtd_itemcode}
                           </Text>
+                          {d.wr_desc ? (
+                            <Text
+                              className="text-[11px] text-slate-600"
+                              numberOfLines={1}
+                            >
+                              {d.wr_desc}
+                            </Text>
+                          ) : null}
                           <Text className="text-[11px] text-slate-500">
                             {d.wtd_qty} ×{" "}
                             {formatPeso(Number(d.wtd_uprice) || 0)}
@@ -714,7 +1101,7 @@ export default function SalesScreen() {
         onRequestClose={() => (collecting ? undefined : setCollectOpen(false))}
       >
         <View className="flex-1 items-center justify-center bg-black/50 px-6">
-          <View className="w-full max-w-sm rounded-2xl bg-white p-5 shadow">
+          <View className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow">
             <View className="flex-row items-center justify-between">
               <Text className="text-lg font-bold text-slate-900">
                 Collect Payment
@@ -728,62 +1115,159 @@ export default function SalesScreen() {
               </Pressable>
             </View>
 
-            {selected ? (
-              <View className="mt-3 rounded-xl bg-rose-50 px-3 py-2">
-                <Text className="text-[11px] font-semibold uppercase tracking-wide text-rose-600">
-                  Outstanding balance
-                </Text>
-                <Text className="text-2xl font-bold text-rose-700">
-                  {formatPeso(Number(selected.header.wth_balanceamt) || 0)}
-                </Text>
-              </View>
-            ) : null}
+            <View className="mt-3 flex-row gap-4">
+              <View className="flex-1">
+                {selected ? (
+                  <View className="rounded-xl bg-rose-50 px-3 py-2">
+                    <Text className="text-[11px] font-semibold uppercase tracking-wide text-rose-600">
+                      Outstanding balance
+                    </Text>
+                    <Text className="text-2xl font-bold text-rose-700">
+                      {formatPeso(Number(selected.header.wth_balanceamt) || 0)}
+                    </Text>
+                  </View>
+                ) : null}
 
-            <Text className="mb-1 mt-4 text-sm font-medium text-slate-700">
-              Amount to collect
-            </Text>
-            <View className="flex-row items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
-              <Text className="mr-2 text-base text-slate-500">₱</Text>
-              <TextInput
-                value={collectInput}
-                onChangeText={(t) => setCollectInput(t.replace(/[^0-9.]/g, ""))}
-                placeholder="0.00"
-                keyboardType="decimal-pad"
-                editable={!collecting}
-                className="flex-1 py-2.5 text-base text-slate-900"
-              />
-              {collectInput ? (
-                <Pressable
-                  onPress={() => setCollectInput("")}
-                  hitSlop={8}
-                  disabled={collecting}
-                >
-                  <Ionicons name="close-circle" size={16} color="#94a3b8" />
-                </Pressable>
-              ) : null}
+                <Text className="mb-1 mt-4 text-sm font-medium text-slate-700">
+                  Payment method
+                </Text>
+                <View className="flex-row rounded-xl bg-slate-100 p-1">
+                  {(
+                    [
+                      ["CS", "Cash"],
+                      ["QR", "QR.PH"],
+                      ["GC", "GCash"],
+                      ["CR", "Credit"],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const active = collectPayOption === key;
+                    return (
+                      <Pressable
+                        key={key}
+                        onPress={() => setCollectPayOption(key)}
+                        disabled={collecting}
+                        className={`flex-1 items-center rounded-lg py-2 ${
+                          active ? "bg-white" : ""
+                        }`}
+                      >
+                        <Text
+                          className={`text-xs font-semibold ${
+                            active ? "text-brand-700" : "text-slate-600"
+                          }`}
+                        >
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <Text className="mb-1 mt-4 text-sm font-medium text-slate-700">
+                  Cash tendered
+                </Text>
+                <View className="flex-row items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
+                  <Text className="mr-2 text-base text-slate-500">₱</Text>
+                  <TextInput
+                    value={collectInput}
+                    onChangeText={(t) =>
+                      setCollectInput(t.replace(/[^0-9.]/g, ""))
+                    }
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                    editable={!collecting}
+                    className="flex-1 py-2.5 text-base text-slate-900"
+                  />
+                  {collectInput ? (
+                    <Pressable
+                      onPress={() => setCollectInput("")}
+                      hitSlop={8}
+                      disabled={collecting}
+                    >
+                      <Ionicons name="close-circle" size={16} color="#94a3b8" />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {selected ? (
+                  <Pressable
+                    onPress={() =>
+                      setCollectInput(
+                        String(Number(selected.header.wth_balanceamt) || 0),
+                      )
+                    }
+                    disabled={collecting}
+                    className="mt-2 rounded-lg border border-slate-200 bg-white py-2 active:bg-slate-50"
+                  >
+                    <Text className="text-center text-xs font-semibold text-slate-700">
+                      Full (
+                      {formatPeso(Number(selected.header.wth_balanceamt) || 0)})
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                {selected
+                  ? (() => {
+                      const tendered = Number(collectInput) || 0;
+                      const balance =
+                        Number(selected.header.wth_balanceamt) || 0;
+                      const change = Math.max(0, tendered - balance);
+                      return (
+                        <View className="mt-2 rounded-xl bg-emerald-50 px-3 py-2">
+                          <Text className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+                            Change
+                          </Text>
+                          <Text className="text-2xl font-bold text-emerald-700">
+                            {formatPeso(change)}
+                          </Text>
+                        </View>
+                      );
+                    })()
+                  : null}
+
+                {collectError ? (
+                  <View className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3">
+                    <Text className="text-xs text-red-700">{collectError}</Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View className="flex-1">
+                <Text className="mb-1 text-sm font-medium text-slate-700">
+                  Numpad
+                </Text>
+                <View className="flex-row flex-wrap gap-1.5">
+                  {[
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                    "6",
+                    "7",
+                    "8",
+                    "9",
+                    ".",
+                    "0",
+                    "⌫",
+                  ].map((k) => (
+                    <Pressable
+                      key={k}
+                      onPress={() => pressCollectNumpad(k)}
+                      disabled={collecting}
+                      className={`h-14 w-[32%] items-center justify-center rounded-lg border border-slate-200 ${
+                        k === "⌫"
+                          ? "bg-slate-100 active:bg-slate-200"
+                          : "bg-white active:bg-slate-50"
+                      }`}
+                    >
+                      <Text className="text-lg font-semibold text-slate-900">
+                        {k}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
             </View>
-
-            {selected ? (
-              <Pressable
-                onPress={() =>
-                  setCollectInput(
-                    String(Number(selected.header.wth_balanceamt) || 0),
-                  )
-                }
-                disabled={collecting}
-                className="mt-2 rounded-lg border border-slate-200 bg-white py-2 active:bg-slate-50"
-              >
-                <Text className="text-center text-xs font-semibold text-slate-700">
-                  Full ({formatPeso(Number(selected.header.wth_balanceamt) || 0)})
-                </Text>
-              </Pressable>
-            ) : null}
-
-            {collectError ? (
-              <View className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3">
-                <Text className="text-xs text-red-700">{collectError}</Text>
-              </View>
-            ) : null}
 
             <View className="mt-4 flex-row gap-3">
               <Pressable
@@ -824,7 +1308,7 @@ export default function SalesScreen() {
         onRequestClose={() => (closing ? undefined : setCloseOpen(false))}
       >
         <View className="flex-1 items-center justify-center bg-black/50 px-6">
-          <View className="w-full max-w-md rounded-2xl bg-white p-5 shadow">
+          <View className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow">
             <View className="flex-row items-start justify-between">
               <View className="flex-1 pr-2">
                 <Text className="text-lg font-bold text-slate-900">
@@ -853,83 +1337,95 @@ export default function SalesScreen() {
               </Pressable>
             </View>
 
-            <View className="mt-4">
-              <Text className="mb-1 text-sm font-medium text-slate-700">
-                Items · bottles returned
-              </Text>
-              <ScrollView style={{ maxHeight: 220 }}>
-                {closeLines.map((l) => {
-                  const active = l.wtd_seqno === closeActiveSeqno;
-                  return (
-                    <Pressable
-                      key={`${l.wtd_docno}-${l.wtd_seqno}`}
-                      onPress={() => setCloseActiveSeqno(l.wtd_seqno)}
-                      className={`mb-2 flex-row items-center rounded-lg border px-3 py-2 ${
-                        active
-                          ? "border-brand-500 bg-brand-50"
-                          : "border-slate-200 bg-white"
-                      }`}
-                    >
-                      <View className="flex-1 pr-2">
-                        <Text
-                          className="text-sm text-slate-900"
-                          numberOfLines={1}
-                        >
-                          {l.wtd_itemcode}
-                        </Text>
-                        <Text className="text-[11px] text-slate-500">
-                          Ordered {l.wtd_qty}
-                        </Text>
-                      </View>
-                      <Text
-                        className={`min-w-[40px] text-right text-base font-semibold ${
-                          l.pickupInput === ""
-                            ? "text-slate-400"
-                            : "text-slate-900"
+            <View className="mt-4 flex-row gap-4">
+              <View className="flex-1">
+                <Text className="mb-1 text-sm font-medium text-slate-700">
+                  Items · bottles returned
+                </Text>
+                <ScrollView style={{ maxHeight: 340 }}>
+                  {closeLines.map((l) => {
+                    const active = l.wtd_seqno === closeActiveSeqno;
+                    return (
+                      <Pressable
+                        key={`${l.wtd_docno}-${l.wtd_seqno}`}
+                        onPress={() => setCloseActiveSeqno(l.wtd_seqno)}
+                        className={`mb-2 flex-row items-center rounded-lg border px-3 py-2 ${
+                          active
+                            ? "border-brand-500 bg-brand-50"
+                            : "border-slate-200 bg-white"
                         }`}
                       >
-                        {l.pickupInput === "" ? "0" : l.pickupInput}
+                        <View className="flex-1 pr-2">
+                          <Text
+                            className="text-sm text-slate-900"
+                            numberOfLines={1}
+                          >
+                            {l.wtd_itemcode}
+                          </Text>
+                          {l.wr_desc ? (
+                            <Text
+                              className="text-[11px] text-slate-600"
+                              numberOfLines={1}
+                            >
+                              {l.wr_desc}
+                            </Text>
+                          ) : null}
+                          <Text className="text-[11px] text-slate-500">
+                            Ordered {l.wtd_qty}
+                          </Text>
+                        </View>
+                        <Text
+                          className={`min-w-[40px] text-right text-base font-semibold ${
+                            l.pickupInput === ""
+                              ? "text-slate-400"
+                              : "text-slate-900"
+                          }`}
+                        >
+                          {l.pickupInput === "" ? "0" : l.pickupInput}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              <View className="flex-1">
+                <Text className="mb-1 text-sm font-medium text-slate-700">
+                  Numpad
+                </Text>
+                <View className="flex-row flex-wrap gap-1.5">
+                  {[
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                    "6",
+                    "7",
+                    "8",
+                    "9",
+                    "00",
+                    "0",
+                    "⌫",
+                  ].map((k) => (
+                    <Pressable
+                      key={k}
+                      onPress={() => pressCloseNumpad(k)}
+                      disabled={closeActiveSeqno === null || closing}
+                      className={`h-14 w-[32%] items-center justify-center rounded-lg border border-slate-200 ${
+                        closeActiveSeqno === null
+                          ? "bg-slate-50 opacity-40"
+                          : k === "⌫"
+                            ? "bg-slate-100 active:bg-slate-200"
+                            : "bg-white active:bg-slate-50"
+                      }`}
+                    >
+                      <Text className="text-lg font-semibold text-slate-900">
+                        {k}
                       </Text>
                     </Pressable>
-                  );
-                })}
-              </ScrollView>
-
-              <Text className="mb-1 mt-3 text-sm font-medium text-slate-700">
-                Numpad
-              </Text>
-              <View className="flex-row flex-wrap gap-1.5">
-                {[
-                  "1",
-                  "2",
-                  "3",
-                  "4",
-                  "5",
-                  "6",
-                  "7",
-                  "8",
-                  "9",
-                  "00",
-                  "0",
-                  "⌫",
-                ].map((k) => (
-                  <Pressable
-                    key={k}
-                    onPress={() => pressCloseNumpad(k)}
-                    disabled={closeActiveSeqno === null || closing}
-                    className={`h-14 w-[32%] items-center justify-center rounded-lg border border-slate-200 ${
-                      closeActiveSeqno === null
-                        ? "bg-slate-50 opacity-40"
-                        : k === "⌫"
-                          ? "bg-slate-100 active:bg-slate-200"
-                          : "bg-white active:bg-slate-50"
-                    }`}
-                  >
-                    <Text className="text-lg font-semibold text-slate-900">
-                      {k}
-                    </Text>
-                  </Pressable>
-                ))}
+                  ))}
+                </View>
               </View>
             </View>
 

@@ -159,18 +159,9 @@ export default function GroupPickerModal({
                   >
                     <View className="flex-row items-center">
                       <View className="flex-1 pr-3">
-                        <View className="flex-row items-center gap-2">
-                          <Text className="text-sm font-semibold text-slate-800">
-                            {item.group_name}
-                          </Text>
-                          {item.is_reserved ? (
-                            <View className="rounded-full bg-amber-100 px-2 py-0.5">
-                              <Text className="text-[10px] font-semibold uppercase text-amber-700">
-                                reserved
-                              </Text>
-                            </View>
-                          ) : null}
-                        </View>
+                        <Text className="text-sm font-semibold text-slate-800">
+                          {item.group_name}
+                        </Text>
                         <Text className="text-[11px] text-slate-500">
                           {item.modules.length} module
                           {item.modules.length === 1 ? "" : "s"} ·{" "}

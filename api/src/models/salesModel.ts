@@ -14,6 +14,7 @@ export interface TxnHeader {
   wth_status: string;
   wth_datecreated: string;
   wth_userid: string | null;
+  customer_name: string | null;
 }
 
 export interface TxnDetail {
@@ -25,29 +26,53 @@ export interface TxnDetail {
   wtd_qty: number;
   wtd_uprice: number;
   wtd_amount: number;
+  wr_desc: string | null;
 }
+
+const TXN_HEADER_SELECT = `
+  SELECT h.wth_refno, h.wth_stncode, h.wth_docno, h.wth_date, h.wth_cuscode,
+         h.wth_type, h.wth_totalamt, h.wth_balanceamt, h.wth_balancestatus, h.wth_payoption, h.wth_status,
+         h.wth_datecreated, h.wth_userid,
+         c.cus_name AS customer_name
+    FROM water_tranheader h
+    LEFT JOIN CustomerInfo c ON c.cus_code = h.wth_cuscode
+`;
 
 export const listTransactions = async (
   branchId?: string | null
 ): Promise<TxnHeader[]> => {
   if (branchId) {
     const [rows] = await pool.query<RowDataPacket>(
-      `SELECT wth_refno, wth_stncode, wth_docno, wth_date, wth_cuscode,
-              wth_type, wth_totalamt, wth_balanceamt, wth_balancestatus, wth_payoption, wth_status,
-              wth_datecreated, wth_userid
-         FROM water_tranheader
-         WHERE wth_stncode = ?
-         ORDER BY wth_datecreated DESC`,
+      `${TXN_HEADER_SELECT}
+         WHERE h.wth_stncode = ?
+         ORDER BY h.wth_datecreated DESC`,
       [branchId]
     );
     return rows as TxnHeader[];
   }
   const [rows] = await pool.query<RowDataPacket>(
-    `SELECT wth_refno, wth_stncode, wth_docno, wth_date, wth_cuscode,
-            wth_type, wth_totalamt, wth_balanceamt, wth_balancestatus, wth_payoption, wth_status,
-            wth_datecreated, wth_userid
-       FROM water_tranheader
-       ORDER BY wth_datecreated DESC`
+    `${TXN_HEADER_SELECT}
+       ORDER BY h.wth_datecreated DESC`
+  );
+  return rows as TxnHeader[];
+};
+
+export const listTodayTransactions = async (
+  branchId?: string | null
+): Promise<TxnHeader[]> => {
+  if (branchId) {
+    const [rows] = await pool.query<RowDataPacket>(
+      `${TXN_HEADER_SELECT}
+         WHERE h.wth_stncode = ? AND h.wth_date = CAST(SYSUTCDATETIME() AS DATE)
+         ORDER BY h.wth_datecreated DESC`,
+      [branchId]
+    );
+    return rows as TxnHeader[];
+  }
+  const [rows] = await pool.query<RowDataPacket>(
+    `${TXN_HEADER_SELECT}
+       WHERE h.wth_date = CAST(SYSUTCDATETIME() AS DATE)
+       ORDER BY h.wth_datecreated DESC`
   );
   return rows as TxnHeader[];
 };
@@ -56,11 +81,13 @@ export const findTransactionByDocno = async (
   docno: string
 ): Promise<TxnHeader | null> => {
   const [rows] = await pool.query<RowDataPacket>(
-    `SELECT TOP 1 wth_refno, wth_stncode, wth_docno, wth_date, wth_cuscode,
-            wth_type, wth_totalamt, wth_balanceamt, wth_balancestatus, wth_payoption, wth_status,
-            wth_datecreated, wth_userid
-       FROM water_tranheader
-       WHERE wth_docno = ?`,
+    `SELECT TOP 1 h.wth_refno, h.wth_stncode, h.wth_docno, h.wth_date, h.wth_cuscode,
+            h.wth_type, h.wth_totalamt, h.wth_balanceamt, h.wth_balancestatus, h.wth_payoption, h.wth_status,
+            h.wth_datecreated, h.wth_userid,
+            c.cus_name AS customer_name
+       FROM water_tranheader h
+       LEFT JOIN CustomerInfo c ON c.cus_code = h.wth_cuscode
+       WHERE h.wth_docno = ?`,
     [docno]
   );
   return (rows[0] as TxnHeader) ?? null;
@@ -227,11 +254,13 @@ export const listTransactionDetails = async (
   docno: string
 ): Promise<TxnDetail[]> => {
   const [rows] = await pool.query<RowDataPacket>(
-    `SELECT wtd_refno, wtd_stncode, wtd_docno, wtd_seqno, wtd_itemcode,
-            wtd_qty, wtd_uprice, wtd_amount
-       FROM water_trandetails
-       WHERE wtd_docno = ?
-       ORDER BY wtd_seqno ASC`,
+    `SELECT d.wtd_refno, d.wtd_stncode, d.wtd_docno, d.wtd_seqno, d.wtd_itemcode,
+            d.wtd_qty, d.wtd_uprice, d.wtd_amount,
+            p.wr_desc
+       FROM water_trandetails d
+       LEFT JOIN pdtitem_water p ON p.wr_code = d.wtd_itemcode
+       WHERE d.wtd_docno = ?
+       ORDER BY d.wtd_seqno ASC`,
     [docno]
   );
   return rows as TxnDetail[];
@@ -281,10 +310,12 @@ export type CollectResult =
  * Atomically decrement wth_balanceamt by `amount`. Flips wth_balancestatus to
  * 'PD' only when the remaining balance hits 0. Rejects overpayment so the
  * ledger can't go negative — callers should clamp the input or show an error.
+ * When `payoption` is provided it is written to wth_payoption in the same txn.
  */
 export const collectPayment = async (
   docno: string,
-  amount: number
+  amount: number,
+  payoption: PayOption | null = null
 ): Promise<CollectResult> => {
   const conn = await pool.getConnection();
   try {
@@ -313,12 +344,21 @@ export const collectPayment = async (
     }
     const next = Number((current - amount).toFixed(2));
     const nextStatus: BalanceStatus = next <= 0 ? 'PD' : 'UP';
-    await conn.query<ResultSetHeader>(
-      `UPDATE water_tranheader
-         SET wth_balanceamt = ?, wth_balancestatus = ?
-       WHERE wth_docno = ?`,
-      [next, nextStatus, docno]
-    );
+    if (payoption) {
+      await conn.query<ResultSetHeader>(
+        `UPDATE water_tranheader
+           SET wth_balanceamt = ?, wth_balancestatus = ?, wth_payoption = ?
+         WHERE wth_docno = ?`,
+        [next, nextStatus, payoption, docno]
+      );
+    } else {
+      await conn.query<ResultSetHeader>(
+        `UPDATE water_tranheader
+           SET wth_balanceamt = ?, wth_balancestatus = ?
+         WHERE wth_docno = ?`,
+        [next, nextStatus, docno]
+      );
+    }
     await conn.commit();
     return { ok: true, balanceamt: next, balancestatus: nextStatus };
   } catch (err) {
@@ -344,6 +384,7 @@ export interface CreateTxnInput {
   userid: number | null;
   lines: TxnLineInput[];
   paylater: boolean;
+  date: string | null;
 }
 
 export interface CreatedTxn {
@@ -389,18 +430,21 @@ export const createTransaction = async (
     const status = input.type === 'WI' ? 'C' : 'P';
     const balanceamt = input.paylater ? input.totalamt : 0;
     const balancestatus = input.paylater ? 'UP' : 'PD';
-    const payoption = input.paylater ? 'CR' : input.payoption;
+    const payoption = input.paylater ? null : input.payoption;
 
+    const dateExpr = input.date ? '?' : 'CAST(SYSUTCDATETIME() AS DATE)';
+    const dateParams = input.date ? [input.date] : [];
     const [headerRes] = await conn.query<ResultSetHeader>(
       `INSERT INTO water_tranheader
          (wth_stncode, wth_docno, wth_date, wth_cuscode, wth_type,
           wth_totalamt, wth_balanceamt, wth_balancestatus, wth_payoption, wth_status,
           wth_datecreated, wth_userid)
-       VALUES (?, ?, CAST(SYSUTCDATETIME() AS DATE), ?, ?, ?, ?, ?, ?, ?,
+       VALUES (?, ?, ${dateExpr}, ?, ?, ?, ?, ?, ?, ?,
                SYSUTCDATETIME(), ?)`,
       [
         input.stncode,
         docno,
+        ...dateParams,
         input.cuscode,
         input.type,
         input.totalamt,

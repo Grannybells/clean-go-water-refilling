@@ -74,7 +74,7 @@ export const findPublicUserById = async (id: number): Promise<PublicUser | null>
 
 export const listUsers = async (): Promise<PublicUser[]> => {
   const [rows] = await pool.query<RowDataPacket>(
-    `${selectPublicUser(`WHERE u.role <> 'owner'`)} ORDER BY u.id DESC`
+    `${selectPublicUser('')} ORDER BY u.id DESC`
   );
   return rows as PublicUser[];
 };

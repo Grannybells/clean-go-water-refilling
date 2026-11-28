@@ -4,12 +4,16 @@ import { Modal, Pressable, Text, View } from "react-native";
 
 type Props = {
   visible: boolean;
-  value: string | null;
+  value?: string | null;
   title?: string;
   minDate?: string | null;
+  maxDate?: string | null;
   allowClear?: boolean;
+  mode?: "single" | "range";
+  rangeValue?: { from: string | null; to: string | null };
   onClose: () => void;
-  onSelect: (date: string) => void;
+  onSelect?: (date: string) => void;
+  onSelectRange?: (range: { from: string; to: string }) => void;
   onClear?: () => void;
 };
 
@@ -54,19 +58,29 @@ function daysInMonth(year: number, month: number): number {
 
 export default function DatePickerModal({
   visible,
-  value,
+  value = null,
   title = "Select date",
   minDate = null,
+  maxDate = null,
   allowClear = false,
+  mode: pickerMode = "single",
+  rangeValue,
   onClose,
   onSelect,
+  onSelectRange,
   onClear,
 }: Props) {
+  const isRange = pickerMode === "range";
   const today = new Date();
-  const parsed = parseISO(value);
+  const seed = isRange ? rangeValue?.from ?? null : value;
+  const parsed = parseISO(seed);
   const [viewYear, setViewYear] = useState(parsed?.y ?? today.getFullYear());
   const [viewMonth, setViewMonth] = useState(parsed?.m ?? today.getMonth());
-  const [selected, setSelected] = useState<string | null>(value);
+  const [selected, setSelected] = useState<string | null>(value ?? null);
+  const [rangeFrom, setRangeFrom] = useState<string | null>(
+    rangeValue?.from ?? null,
+  );
+  const [rangeTo, setRangeTo] = useState<string | null>(rangeValue?.to ?? null);
   const [mode, setMode] = useState<"days" | "years">("days");
   const [yearPageStart, setYearPageStart] = useState<number>(
     Math.floor((parsed?.y ?? today.getFullYear()) / 12) * 12,
@@ -74,7 +88,8 @@ export default function DatePickerModal({
 
   useEffect(() => {
     if (!visible) return;
-    const p = parseISO(value);
+    const seedISO = isRange ? rangeValue?.from ?? null : value;
+    const p = parseISO(seedISO);
     const y = p?.y ?? today.getFullYear();
     if (p) {
       setViewYear(p.y);
@@ -83,11 +98,13 @@ export default function DatePickerModal({
       setViewYear(today.getFullYear());
       setViewMonth(today.getMonth());
     }
-    setSelected(value);
+    setSelected(value ?? null);
+    setRangeFrom(rangeValue?.from ?? null);
+    setRangeTo(rangeValue?.to ?? null);
     setMode("days");
     setYearPageStart(Math.floor(y / 12) * 12);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, value]);
+  }, [visible, value, rangeValue?.from, rangeValue?.to, isRange]);
 
   const cells = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1).getDay();
@@ -119,8 +136,36 @@ export default function DatePickerModal({
     }
   }
 
+  function handleDayPress(iso: string) {
+    if (!isRange) {
+      setSelected(iso);
+      return;
+    }
+    if (!rangeFrom || (rangeFrom && rangeTo)) {
+      setRangeFrom(iso);
+      setRangeTo(null);
+      return;
+    }
+    if (iso < rangeFrom) {
+      setRangeTo(rangeFrom);
+      setRangeFrom(iso);
+      return;
+    }
+    setRangeTo(iso);
+  }
+
   function handleConfirm() {
-    if (selected) onSelect(selected);
+    if (isRange) {
+      if (rangeFrom && rangeTo && onSelectRange) {
+        onSelectRange({ from: rangeFrom, to: rangeTo });
+        onClose();
+      } else if (rangeFrom && !rangeTo && onSelectRange) {
+        onSelectRange({ from: rangeFrom, to: rangeFrom });
+        onClose();
+      }
+      return;
+    }
+    if (selected && onSelect) onSelect(selected);
     onClose();
   }
 
@@ -150,6 +195,18 @@ export default function DatePickerModal({
               <Ionicons name="close" size={20} color="#475569" />
             </Pressable>
           </View>
+
+          {isRange ? (
+            <View className="mt-2 rounded-lg bg-brand-50 px-3 py-2">
+              <Text className="text-[11px] font-semibold uppercase tracking-wide text-brand-700">
+                {rangeFrom && rangeTo
+                  ? `${rangeFrom} – ${rangeTo}`
+                  : rangeFrom
+                    ? `${rangeFrom} – ?`
+                    : "Pick a start date, then an end date"}
+              </Text>
+            </View>
+          ) : null}
 
           <View className="mt-2 flex-row items-center justify-between">
             <Pressable
@@ -260,34 +317,57 @@ export default function DatePickerModal({
                           />
                         );
                       }
-                      const isSelected = selected === cell.iso;
+                      const isRangeStart = isRange && rangeFrom === cell.iso;
+                      const isRangeEnd = isRange && rangeTo === cell.iso;
+                      const inBetween =
+                        isRange &&
+                        rangeFrom !== null &&
+                        rangeTo !== null &&
+                        cell.iso > rangeFrom &&
+                        cell.iso < rangeTo;
+                      const isEndpoint = isRangeStart || isRangeEnd;
+                      const isSelected = !isRange && selected === cell.iso;
                       const isToday = todayISO === cell.iso;
-                      const disabled = minDate !== null && cell.iso < minDate;
+                      const disabled =
+                        (minDate !== null && cell.iso < minDate) ||
+                        (maxDate !== null && cell.iso > maxDate);
+                      const highlight = isSelected || isEndpoint;
                       return (
-                        <View key={cell.iso} className="aspect-square flex-1 p-1">
-                          <Pressable
-                            onPress={() => !disabled && setSelected(cell.iso)}
-                            disabled={disabled}
-                            className={`flex-1 items-center justify-center rounded-full ${
-                              isSelected
-                                ? "bg-brand-600"
-                                : isToday
-                                  ? "border border-brand-300 bg-brand-50"
-                                  : "active:bg-slate-100"
-                            } ${disabled ? "opacity-30" : ""}`}
-                          >
-                            <Text
-                              className={`text-sm ${
-                                isSelected
-                                  ? "font-semibold text-white"
+                        <View
+                          key={cell.iso}
+                          className={`aspect-square flex-1 ${
+                            inBetween ? "bg-brand-100" : ""
+                          } ${
+                            isRangeStart && rangeTo ? "rounded-l-full bg-brand-100" : ""
+                          } ${
+                            isRangeEnd && rangeFrom ? "rounded-r-full bg-brand-100" : ""
+                          }`}
+                        >
+                          <View className="flex-1 p-1">
+                            <Pressable
+                              onPress={() => !disabled && handleDayPress(cell.iso)}
+                              disabled={disabled}
+                              className={`flex-1 items-center justify-center rounded-full ${
+                                highlight
+                                  ? "bg-brand-600"
                                   : isToday
-                                    ? "font-semibold text-brand-700"
-                                    : "text-slate-800"
-                              }`}
+                                    ? "border border-brand-300 bg-brand-50"
+                                    : "active:bg-slate-100"
+                              } ${disabled ? "opacity-30" : ""}`}
                             >
-                              {cell.day}
-                            </Text>
-                          </Pressable>
+                              <Text
+                                className={`text-sm ${
+                                  highlight
+                                    ? "font-semibold text-white"
+                                    : isToday
+                                      ? "font-semibold text-brand-700"
+                                      : "text-slate-800"
+                                }`}
+                              >
+                                {cell.day}
+                              </Text>
+                            </Pressable>
+                          </View>
                         </View>
                       );
                     })}
@@ -319,9 +399,11 @@ export default function DatePickerModal({
             )}
             <Pressable
               onPress={handleConfirm}
-              disabled={!selected}
+              disabled={isRange ? !rangeFrom : !selected}
               className={`flex-1 rounded-xl px-4 py-3 ${
-                !selected ? "bg-brand-500/50" : "bg-brand-600 active:bg-brand-700"
+                (isRange ? !rangeFrom : !selected)
+                  ? "bg-brand-500/50"
+                  : "bg-brand-600 active:bg-brand-700"
               }`}
             >
               <Text className="text-center text-sm font-semibold text-white">

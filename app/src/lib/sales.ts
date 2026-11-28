@@ -17,6 +17,7 @@ export interface TxnHeader {
   wth_status: string;
   wth_datecreated: string;
   wth_userid: string | null;
+  customer_name: string | null;
 }
 
 export interface TxnDetail {
@@ -28,6 +29,7 @@ export interface TxnDetail {
   wtd_qty: number;
   wtd_uprice: number;
   wtd_amount: number;
+  wr_desc: string | null;
 }
 
 export interface TxnWithDetails {
@@ -42,9 +44,25 @@ export async function listTransactions(): Promise<TxnHeader[]> {
   return transactions;
 }
 
+export async function listTodayTransactions(): Promise<TxnHeader[]> {
+  const { transactions } = await api.get<{ transactions: TxnHeader[] }>(
+    "/api/transactions",
+  );
+  return transactions;
+}
+
 export async function getTransaction(docno: string): Promise<TxnWithDetails> {
   const { transaction } = await api.get<{ transaction: TxnWithDetails }>(
     `/api/sales/${encodeURIComponent(docno)}`,
+  );
+  return transaction;
+}
+
+export async function getTodayTransaction(
+  docno: string,
+): Promise<TxnWithDetails> {
+  const { transaction } = await api.get<{ transaction: TxnWithDetails }>(
+    `/api/transactions/${encodeURIComponent(docno)}`,
   );
   return transaction;
 }
@@ -66,7 +84,7 @@ export async function closePickup(
   lines: PickupLineUpdate[],
 ): Promise<TxnHeader> {
   const { transaction } = await api.patch<{ transaction: TxnHeader }>(
-    `/api/sales/${encodeURIComponent(docno)}/close-pickup`,
+    `/api/transactions/${encodeURIComponent(docno)}/close-pickup`,
     { lines },
   );
   return transaction;
@@ -93,7 +111,7 @@ export async function closeDelivery(
 ): Promise<TxnHeaderWithCustomer> {
   const { transaction } = await api.patch<{
     transaction: TxnHeaderWithCustomer;
-  }>(`/api/sales/${encodeURIComponent(docno)}/close-delivery`, {
+  }>(`/api/transactions/${encodeURIComponent(docno)}/close-delivery`, {
     lines,
   });
   return transaction;
@@ -112,6 +130,7 @@ export interface CreateTransactionInput {
   payoption: PayOption | null;
   lines: TxnLineInput[];
   paylater?: boolean;
+  date?: string | null;
 }
 
 export interface CreatedTransaction {
@@ -148,10 +167,11 @@ export async function updateSale(
 export async function collectSalePayment(
   docno: string,
   amount: number,
+  payoption: PayOption | null = null,
 ): Promise<TxnHeader> {
   const { transaction } = await api.patch<{ transaction: TxnHeader }>(
-    `/api/sales/${encodeURIComponent(docno)}/collect`,
-    { amount },
+    `/api/transactions/${encodeURIComponent(docno)}/collect`,
+    { amount, payoption },
   );
   return transaction;
 }

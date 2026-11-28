@@ -9,10 +9,9 @@ import {
 } from "react-native";
 
 import { ApiError } from "@/lib/api";
+import { listRoleOptions, type RoleOption } from "@/lib/roles";
 import { updateUserRole } from "@/lib/users";
 import type { User, UserRole } from "@/types/user";
-
-const ROLES: UserRole[] = ["staff", "operator", "admin", "owner"];
 
 type Props = {
   visible: boolean;
@@ -30,11 +29,15 @@ export default function RoleChangeModal({
   const [selected, setSelected] = useState<UserRole>(user.role);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [roleOptions, setRoleOptions] = useState<RoleOption[]>([]);
 
   useEffect(() => {
     if (!visible) return;
     setSelected(user.role);
     setError(null);
+    void listRoleOptions()
+      .then(setRoleOptions)
+      .catch(() => setRoleOptions([]));
   }, [visible, user]);
 
   const disabled = saving || selected === user.role;
@@ -85,29 +88,35 @@ export default function RoleChangeModal({
           </View>
 
           <View className="mt-4 flex-row flex-wrap gap-2">
-            {ROLES.map((r) => {
-              const active = selected === r;
-              return (
-                <Pressable
-                  key={r}
-                  onPress={() => setSelected(r)}
-                  disabled={saving}
-                  className={`rounded-full px-4 py-2 ${
-                    active
-                      ? "bg-brand-600"
-                      : "border border-slate-200 bg-white active:bg-slate-50"
-                  }`}
-                >
-                  <Text
-                    className={`text-sm font-medium capitalize ${
-                      active ? "text-white" : "text-slate-700"
+            {roleOptions.length === 0 ? (
+              <Text className="text-xs text-slate-500">
+                No roles available — create one in Settings → Roles first.
+              </Text>
+            ) : (
+              roleOptions.map((r) => {
+                const active = selected === r.role_name;
+                return (
+                  <Pressable
+                    key={r.role_name}
+                    onPress={() => setSelected(r.role_name as UserRole)}
+                    disabled={saving}
+                    className={`rounded-full px-4 py-2 ${
+                      active
+                        ? "bg-brand-600"
+                        : "border border-slate-200 bg-white active:bg-slate-50"
                     }`}
                   >
-                    {r}
-                  </Text>
-                </Pressable>
-              );
-            })}
+                    <Text
+                      className={`text-sm font-medium capitalize ${
+                        active ? "text-white" : "text-slate-700"
+                      }`}
+                    >
+                      {r.role_name}
+                    </Text>
+                  </Pressable>
+                );
+              })
+            )}
           </View>
 
           <Text className="mt-3 text-[11px] text-slate-500">

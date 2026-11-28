@@ -1,7 +1,17 @@
-import { RowDataPacket, pool } from '../config/database';
-import { DEFAULT_GROUPS, MODULE_CATALOG, ROLE_TO_DEFAULT_GROUP } from '../config/modules';
+import { pool } from '../config/database';
+
+/* Seeding disabled — using actual data.
+import { RowDataPacket } from '../config/database';
+import { MODULE_CATALOG, ROLE_TO_DEFAULT_GROUP } from '../config/modules';
+*/
 
 const run = async (): Promise<void> => {
+  console.log('seedModules is disabled — using actual data.');
+  await pool.end();
+};
+
+/* Original seeding logic preserved for reference:
+const runOriginal = async (): Promise<void> => {
   console.log('Seeding modules catalog...');
   for (const m of MODULE_CATALOG) {
     await pool.query(
@@ -17,18 +27,6 @@ const run = async (): Promise<void> => {
     );
   }
   console.log(`  ${MODULE_CATALOG.length} modules seeded / updated.`);
-
-  console.log('Seeding default role groups...');
-  for (const [groupName, moduleNames] of Object.entries(DEFAULT_GROUPS)) {
-    await pool.query('DELETE FROM module_groups WHERE group_name = ?', [groupName]);
-    for (const moduleName of moduleNames) {
-      await pool.query(
-        'INSERT INTO module_groups (group_name, module_name, description, created_by) VALUES (?, ?, ?, ?)',
-        [groupName, moduleName, `Default modules for ${groupName}`, null]
-      );
-    }
-    console.log(`  ${groupName}: ${moduleNames.length} modules`);
-  }
 
   console.log('Backfilling existing users into their default groups...');
   const [users] = await pool.query<RowDataPacket>('SELECT id, role FROM users');
@@ -55,6 +53,7 @@ const run = async (): Promise<void> => {
   console.log('Done.');
   await pool.end();
 };
+*/
 
 run().catch(async (err) => {
   console.error('Module seed failed:', err);

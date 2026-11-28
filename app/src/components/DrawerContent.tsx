@@ -3,11 +3,17 @@ import {
   DrawerContentComponentProps,
   DrawerContentScrollView,
 } from "@react-navigation/drawer";
+import Constants from "expo-constants";
 import { router, usePathname } from "expo-router";
+import * as Updates from "expo-updates";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { useAuth } from "@/context/AuthContext";
+
+const APP_VERSION = Constants.expoConfig?.version ?? "0.0.0";
+const UPDATE_ID = Updates.updateId ? Updates.updateId.slice(0, 8) : "embedded";
+const CHANNEL = Updates.channel || "dev";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -30,20 +36,12 @@ type Branch = {
 type MenuNode = Leaf | Branch;
 
 const MENU: MenuNode[] = [
-  { kind: "leaf", label: "Home", path: "/", icon: "home-outline", module: "home.view" },
   {
     kind: "leaf",
-    label: "Pickups",
-    path: "/pickup",
-    icon: "cube-outline",
-    module: "pickup.view",
-  },
-  {
-    kind: "leaf",
-    label: "Deliveries",
-    path: "/delivery",
-    icon: "car-outline",
-    module: "delivery.view",
+    label: "Home",
+    path: "/",
+    icon: "home-outline",
+    module: "home.view",
   },
   {
     kind: "leaf",
@@ -60,6 +58,20 @@ const MENU: MenuNode[] = [
     children: [
       {
         kind: "leaf",
+        label: "Transactions",
+        path: "/transaction",
+        icon: "receipt-outline",
+        module: "water.transaction.view",
+      },
+      {
+        kind: "leaf",
+        label: "Point of Sales",
+        path: "/pos",
+        icon: "calculator-outline",
+        module: "water.pos.view",
+      },
+      {
+        kind: "leaf",
         label: "Sales",
         path: "/sales",
         icon: "cash-outline",
@@ -67,19 +79,12 @@ const MENU: MenuNode[] = [
       },
       {
         kind: "leaf",
-        label: "POS",
-        path: "/pos",
-        icon: "calculator-outline",
-        module: "water.pos.view",
+        label: "Statement of Accounts",
+        path: "/soa",
+        icon: "document-text-outline",
+        module: "water.soa.view",
       },
     ],
-  },
-  {
-    kind: "leaf",
-    label: "Inventory",
-    path: "/inventory",
-    icon: "cube-outline",
-    module: "inventory.view",
   },
   {
     kind: "branch",
@@ -121,6 +126,13 @@ const MENU: MenuNode[] = [
         path: "/settings/modules",
         icon: "grid-outline",
         module: "settings.modules.view",
+      },
+      {
+        kind: "leaf",
+        label: "Roles",
+        path: "/settings/roles",
+        icon: "shield-outline",
+        module: "settings.roles.view",
       },
     ],
   },
@@ -195,6 +207,9 @@ export default function DrawerContent(props: DrawerContentComponentProps) {
               {user.email} · {user.role}
             </Text>
           ) : null}
+          <Text className="mt-2 text-[10px] uppercase tracking-wide text-slate-400">
+            v{APP_VERSION} · {CHANNEL} · {UPDATE_ID}
+          </Text>
         </View>
 
         <View className="px-2 py-3">

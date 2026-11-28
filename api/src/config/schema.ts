@@ -174,13 +174,6 @@ const updateTriggers: Array<{ table: string; trigger: string }> = [
   { table: 'contracts',       trigger: 'trg_contracts_updated_at' },
 ];
 
-const seedRoles: Array<{ name: string; description: string }> = [
-  { name: 'owner', description: 'Top-level account with full system access' },
-  { name: 'admin', description: 'Administrator with access to most system areas' },
-  { name: 'operator', description: 'Operational staff with day-to-day access' },
-  { name: 'staff', description: 'Base staff role (default for new registrations)' },
-];
-
 export const ensureSchema = async (pool: Pool): Promise<void> => {
   for (const { name, ddl } of tableDefinitions) {
     await pool.query(ddl);
@@ -210,13 +203,4 @@ export const ensureSchema = async (pool: Pool): Promise<void> => {
     `);
   }
   console.log('Schema check: updated_at triggers ready.');
-
-  for (const role of seedRoles) {
-    await pool.query(
-      `IF NOT EXISTS (SELECT 1 FROM user_roles WHERE role_name = ?)
-         INSERT INTO user_roles (role_name, description) VALUES (?, ?)`,
-      [role.name, role.name, role.description]
-    );
-  }
-  console.log('Schema check: default roles seeded.');
 };

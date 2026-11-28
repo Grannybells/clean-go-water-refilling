@@ -24,20 +24,6 @@ type ModuleTile = {
 
 const MODULES: ModuleTile[] = [
   {
-    label: "Pickups",
-    path: "/pickup",
-    icon: "cube-outline",
-    module: "pickup.view",
-    description: "Manage customer pickups",
-  },
-  {
-    label: "Deliveries",
-    path: "/delivery",
-    icon: "car-outline",
-    module: "delivery.view",
-    description: "Schedule and track deliveries",
-  },
-  {
     label: "Customers",
     path: "/customer",
     icon: "people-outline",
@@ -45,25 +31,32 @@ const MODULES: ModuleTile[] = [
     description: "View and edit customers",
   },
   {
-    label: "Sales",
-    path: "/sales",
-    icon: "cash-outline",
-    module: "water.sales.view",
-    description: "Review sales records",
-  },
-  {
-    label: "POS",
+    label: "Point of Sales",
     path: "/pos",
     icon: "calculator-outline",
     module: "water.pos.view",
     description: "Open point of sale",
   },
   {
-    label: "Inventory",
-    path: "/inventory",
-    icon: "cube-outline",
-    module: "inventory.view",
-    description: "Track stock levels",
+    label: "Transactions",
+    path: "/transaction",
+    icon: "receipt-outline",
+    module: "water.transaction.view",
+    description: "Today's water transactions",
+  },
+  {
+    label: "Sales",
+    path: "/sales",
+    icon: "cash-outline",
+    module: "water.sales.view",
+    description: "Sales dashboard and history",
+  },
+  {
+    label: "Statement of Accounts",
+    path: "/soa",
+    icon: "document-text-outline",
+    module: "water.soa.view",
+    description: "Customer balances and open transactions",
   },
   {
     label: "Users",
@@ -100,6 +93,13 @@ const MODULES: ModuleTile[] = [
     module: "settings.modules.view",
     description: "Configure module access",
   },
+  {
+    label: "Roles",
+    path: "/settings/roles",
+    icon: "shield-outline",
+    module: "settings.roles.view",
+    description: "Manage user roles",
+  },
 ];
 
 const TILE_MIN_WIDTH = 180;
@@ -116,7 +116,7 @@ export default function DashboardScreen() {
   const columns = useMemo(() => {
     const horizontalPadding = 48;
     const available = Math.max(0, width - horizontalPadding);
-    return Math.max(2, Math.floor(available / TILE_MIN_WIDTH));
+    return Math.max(2, Math.min(5, Math.floor(available / TILE_MIN_WIDTH)));
   }, [width]);
 
   const widthClass = `${(100 / columns).toFixed(4)}%` as const;

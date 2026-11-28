@@ -140,12 +140,6 @@ export const addModuleHandler = async (req: Request, res: Response): Promise<voi
     res.status(400).json({ message: 'module_name is required' });
     return;
   }
-  if (isReserved(name)) {
-    res
-      .status(409)
-      .json({ message: `'${name}' is a reserved default group — edit DEFAULT_GROUPS instead` });
-    return;
-  }
   if (!(await groupExistsByName(name))) {
     res.status(404).json({ message: 'Group not found' });
     return;
@@ -163,19 +157,12 @@ export const addModuleHandler = async (req: Request, res: Response): Promise<voi
   const group = await findGroup(name);
   res
     .status(201)
-    .json({ group: { ...group, is_reserved: false }, requires_relogin: (group?.user_count ?? 0) > 0 });
+    .json({ group: { ...group, is_reserved: isReserved(name) }, requires_relogin: (group?.user_count ?? 0) > 0 });
 };
 
 export const removeModuleHandler = async (req: Request, res: Response): Promise<void> => {
   const name = req.params.name;
   const moduleName = req.params.moduleName;
-
-  if (isReserved(name)) {
-    res
-      .status(409)
-      .json({ message: `'${name}' is a reserved default group — edit DEFAULT_GROUPS instead` });
-    return;
-  }
 
   const affected = await removeModuleFromGroup(name, moduleName);
   if (affected === 0) {
@@ -185,7 +172,7 @@ export const removeModuleHandler = async (req: Request, res: Response): Promise<
 
   const group = await findGroup(name);
   res.json({
-    group: group ? { ...group, is_reserved: false } : null,
+    group: group ? { ...group, is_reserved: isReserved(name) } : null,
     requires_relogin: (group?.user_count ?? 0) > 0,
   });
 };

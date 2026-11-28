@@ -15,16 +15,19 @@ const crud = (page: string, label: string): ModuleDef[] => [
 export const MODULE_CATALOG: ModuleDef[] = [
   { module_name: 'home.view', page: 'home', action: 'view', description: 'View home screen' },
   ...crud('customer', 'customers'),
-  ...crud('inventory', 'inventory items'),
   // Water-sales area — nested sub-pages
   ...crud('water.pos', 'POS transactions'),
+  { module_name: 'water.pos.backdate', page: 'water.pos', action: 'backdate', description: 'Back-date POS transactions' },
   ...crud('water.sales', 'sales history'),
+  ...crud('water.transaction', 'today’s transactions'),
+  ...crud('water.soa', 'customer statements of account'),
   ...crud('users', 'users'),
   // Settings area — nested sub-pages
   ...crud('settings.device', 'device settings'),
   ...crud('settings.branches', 'branches'),
   ...crud('settings.groups', 'module groups'),
   ...crud('settings.modules', 'module catalog entries'),
+  ...crud('settings.roles', 'user roles'),
 ];
 
 const ALL_MODULE_NAMES: string[] = MODULE_CATALOG.map((m) => m.module_name);
@@ -34,14 +37,12 @@ export const DEFAULT_GROUPS: Record<string, string[]> = {
   operator_defaults: [
     'home.view',
     'customer.view',
-    'inventory.view',
     'water.pos.view',
     'water.sales.view',
   ],
   admin_defaults: [
     'home.view',
     'customer.view',
-    'inventory.view',
     'water.pos.view',
     'water.sales.view',
     // Device settings
