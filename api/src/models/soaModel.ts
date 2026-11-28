@@ -1,5 +1,34 @@
 import { RowDataPacket, pool } from '../config/database';
 
+export interface SoaTxnHeader {
+  wth_refno: number;
+  wth_stncode: string | null;
+  wth_docno: string;
+  wth_date: string;
+  wth_cuscode: string | null;
+  wth_type: 'WI' | 'PU' | 'DL';
+  wth_totalamt: number;
+  wth_balanceamt: number;
+  wth_balancestatus: 'PD' | 'UP';
+  wth_payoption: string | null;
+  wth_status: string;
+  wth_datecreated: string;
+  wth_userid: string | null;
+  customer_name: string | null;
+}
+
+export interface SoaTxnDetail {
+  wtd_refno: number;
+  wtd_stncode: string | null;
+  wtd_docno: string;
+  wtd_seqno: number;
+  wtd_itemcode: string;
+  wtd_qty: number;
+  wtd_uprice: number;
+  wtd_amount: number;
+  wr_desc: string | null;
+}
+
 export interface SoaCustomer {
   cus_refno: number;
   cus_code: string;
@@ -54,6 +83,38 @@ export const listSoaCustomers = async (
     params
   );
   return rows as SoaCustomer[];
+};
+
+export const findSoaTransactionByDocno = async (
+  docno: string
+): Promise<SoaTxnHeader | null> => {
+  const [rows] = await pool.query<RowDataPacket>(
+    `SELECT TOP 1 h.wth_refno, h.wth_stncode, h.wth_docno, h.wth_date, h.wth_cuscode,
+            h.wth_type, h.wth_totalamt, h.wth_balanceamt, h.wth_balancestatus, h.wth_payoption, h.wth_status,
+            h.wth_datecreated, h.wth_userid,
+            c.cus_name AS customer_name
+       FROM water_tranheader h
+       LEFT JOIN CustomerInfo c ON c.cus_code = h.wth_cuscode
+       WHERE h.wth_docno = ?`,
+    [docno]
+  );
+  return (rows[0] as SoaTxnHeader) ?? null;
+};
+
+export const listSoaTransactionDetails = async (
+  docno: string
+): Promise<SoaTxnDetail[]> => {
+  const [rows] = await pool.query<RowDataPacket>(
+    `SELECT d.wtd_refno, d.wtd_stncode, d.wtd_docno, d.wtd_seqno, d.wtd_itemcode,
+            d.wtd_qty, d.wtd_uprice, d.wtd_amount,
+            p.wr_desc
+       FROM water_trandetails d
+       LEFT JOIN pdtitem_water p ON p.wr_code = d.wtd_itemcode
+       WHERE d.wtd_docno = ?
+       ORDER BY d.wtd_seqno ASC`,
+    [docno]
+  );
+  return rows as SoaTxnDetail[];
 };
 
 export const listSoaTransactions = async (

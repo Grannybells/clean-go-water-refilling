@@ -1,11 +1,10 @@
 import { Router } from 'express';
 import {
-  closeDeliveryHandler,
-  closePickupHandler,
+  closeTransactionHandler,
   collectPaymentHandler,
   getTransactionHandler,
-  listTodayTransactionsHandler,
-} from '../controllers/salesController';
+  listTransactionsHandler,
+} from '../controllers/transactionController';
 import { authenticate, requireModule } from '../middleware/auth';
 import { asyncHandler } from '../middleware/asyncHandler';
 
@@ -16,7 +15,7 @@ router.use(authenticate);
 router.get(
   '/',
   requireModule('water.transaction.view'),
-  asyncHandler(listTodayTransactionsHandler)
+  asyncHandler(listTransactionsHandler)
 );
 router.get(
   '/:docno',
@@ -24,14 +23,9 @@ router.get(
   asyncHandler(getTransactionHandler)
 );
 router.patch(
-  '/:docno/close-pickup',
+  '/:docno/close',
   requireModule('water.transaction.edit'),
-  asyncHandler(closePickupHandler)
-);
-router.patch(
-  '/:docno/close-delivery',
-  requireModule('water.transaction.edit'),
-  asyncHandler(closeDeliveryHandler)
+  asyncHandler(closeTransactionHandler)
 );
 router.patch(
   '/:docno/collect',

@@ -1,5 +1,10 @@
 import { Request, Response } from 'express';
-import { listSoaCustomers, listSoaTransactions } from '../models/soaModel';
+import {
+  findSoaTransactionByDocno,
+  listSoaCustomers,
+  listSoaTransactionDetails,
+  listSoaTransactions,
+} from '../models/soaModel';
 
 export const listSoaCustomersHandler = async (
   req: Request,
@@ -40,4 +45,30 @@ export const listSoaTransactionsHandler = async (
   }
   const transactions = await listSoaTransactions(cusCode, branchFilter);
   res.json({ transactions });
+};
+
+export const getSoaTransactionHandler = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ message: 'Unauthorized' });
+    return;
+  }
+  const docno = req.params.docno;
+  const header = await findSoaTransactionByDocno(docno);
+  if (!header) {
+    res.status(404).json({ message: 'Transaction not found' });
+    return;
+  }
+  if (
+    req.user.role !== 'owner' &&
+    header.wth_stncode &&
+    req.user.contract?.branch_id !== header.wth_stncode
+  ) {
+    res.status(403).json({ message: 'Forbidden: other branch' });
+    return;
+  }
+  const details = await listSoaTransactionDetails(docno);
+  res.json({ transaction: { header, details } });
 };

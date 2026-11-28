@@ -1,32 +1,30 @@
-import { Router } from 'express';
+import { Router } from "express";
 import {
-  createTransactionHandler,
-  getTransactionHandler,
-  listPendingDeliveriesHandler,
-  listPendingPickupsHandler,
-  listTransactionsHandler,
+  getSalesHandler,
+  listSalesHandler,
   updateSaleHandler,
-} from '../controllers/salesController';
-import { authenticate, requireModule } from '../middleware/auth';
-import { asyncHandler } from '../middleware/asyncHandler';
+} from "../controllers/salesController";
+import { authenticate, requireModule } from "../middleware/auth";
+import { asyncHandler } from "../middleware/asyncHandler";
 
 const router = Router();
 
 router.use(authenticate);
 
-router.get('/pickups', requireModule('pickup.view'), asyncHandler(listPendingPickupsHandler));
 router.get(
-  '/deliveries',
-  requireModule('delivery.view'),
-  asyncHandler(listPendingDeliveriesHandler)
+  "/",
+  requireModule("water.sales.view"),
+  asyncHandler(listSalesHandler),
 );
-router.get('/', requireModule('water.sales.view'), asyncHandler(listTransactionsHandler));
 router.get(
-  '/:docno',
-  requireModule('water.sales.view'),
-  asyncHandler(getTransactionHandler)
+  "/:docno",
+  requireModule("water.sales.view"),
+  asyncHandler(getSalesHandler),
 );
-router.post('/', requireModule('water.pos.create'), asyncHandler(createTransactionHandler));
-router.patch('/:docno', requireModule('water.sales.edit'), asyncHandler(updateSaleHandler));
+router.patch(
+  "/:docno",
+  requireModule("water.sales.edit"),
+  asyncHandler(updateSaleHandler),
+);
 
 export default router;

@@ -1,10 +1,10 @@
 import RequireModule from "@/components/RequireModule";
-import HomeScreen from "@/screens/HomeScreen";
+import PosScreen from "@/screens/PosScreen";
 
 export default function PosRoute() {
   return (
     <RequireModule module="water.pos.view">
-      <HomeScreen />
+      <PosScreen />
     </RequireModule>
   );
 }

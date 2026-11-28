@@ -20,7 +20,7 @@ import { ApiError } from "@/lib/api";
 import { listCustomers } from "@/lib/customers";
 import { formatPeso, listWaterProducts, unitPriceFor } from "@/lib/products";
 import { getCachedSettings } from "@/lib/settings";
-import { createTransaction } from "@/lib/sales";
+import { createTransaction } from "@/lib/pos";
 import type { Customer } from "@/types/customer";
 import type { CartLine, Fulfillment, WaterProduct } from "@/types/product";
 import type { Settings } from "@/types/settings";
@@ -37,7 +37,7 @@ function conttypeLabel(code: string | null): string {
   return CONTTYPE_LABELS[code] ?? code;
 }
 
-export default function HomeScreen() {
+export default function PosScreen() {
   const { hasModule } = useAuth();
   const [products, setProducts] = useState<WaterProduct[]>([]);
   const [loading, setLoading] = useState(true);

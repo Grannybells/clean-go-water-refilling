@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import {
+  getSoaTransactionHandler,
   listSoaCustomersHandler,
   listSoaTransactionsHandler,
 } from '../controllers/soaController';
-import { getTransactionHandler } from '../controllers/salesController';
 import { authenticate, requireModule } from '../middleware/auth';
 import { asyncHandler } from '../middleware/asyncHandler';
 
@@ -19,7 +19,7 @@ router.get(
 router.get(
   '/txn/:docno',
   requireModule('water.soa.view'),
-  asyncHandler(getTransactionHandler)
+  asyncHandler(getSoaTransactionHandler)
 );
 router.get(
   '/:cuscode',

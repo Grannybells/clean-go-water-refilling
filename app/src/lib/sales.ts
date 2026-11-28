@@ -37,113 +37,22 @@ export interface TxnWithDetails {
   details: TxnDetail[];
 }
 
-export async function listTransactions(): Promise<TxnHeader[]> {
-  const { transactions } = await api.get<{ transactions: TxnHeader[] }>(
-    "/api/sales",
-  );
-  return transactions;
-}
-
-export async function listTodayTransactions(): Promise<TxnHeader[]> {
-  const { transactions } = await api.get<{ transactions: TxnHeader[] }>(
-    "/api/transactions",
-  );
+export async function listTransactions(
+  from?: string,
+  to?: string,
+): Promise<TxnHeader[]> {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const qs = params.toString();
+  const path = qs ? `/api/sales?${qs}` : "/api/sales";
+  const { transactions } = await api.get<{ transactions: TxnHeader[] }>(path);
   return transactions;
 }
 
 export async function getTransaction(docno: string): Promise<TxnWithDetails> {
   const { transaction } = await api.get<{ transaction: TxnWithDetails }>(
     `/api/sales/${encodeURIComponent(docno)}`,
-  );
-  return transaction;
-}
-
-export async function getTodayTransaction(
-  docno: string,
-): Promise<TxnWithDetails> {
-  const { transaction } = await api.get<{ transaction: TxnWithDetails }>(
-    `/api/transactions/${encodeURIComponent(docno)}`,
-  );
-  return transaction;
-}
-
-export async function listPendingPickups(): Promise<TxnHeader[]> {
-  const { transactions } = await api.get<{ transactions: TxnHeader[] }>(
-    "/api/sales/pickups",
-  );
-  return transactions;
-}
-
-export interface PickupLineUpdate {
-  seqno: number;
-  qtypickup: number | null;
-}
-
-export async function closePickup(
-  docno: string,
-  lines: PickupLineUpdate[],
-): Promise<TxnHeader> {
-  const { transaction } = await api.patch<{ transaction: TxnHeader }>(
-    `/api/transactions/${encodeURIComponent(docno)}/close-pickup`,
-    { lines },
-  );
-  return transaction;
-}
-
-export interface TxnHeaderWithCustomer extends TxnHeader {
-  customer_refno: number | null;
-  customer_name: string | null;
-  customer_address: string | null;
-  customer_contactno: string | null;
-  customer_email: string | null;
-}
-
-export async function listPendingDeliveries(): Promise<TxnHeaderWithCustomer[]> {
-  const { transactions } = await api.get<{
-    transactions: TxnHeaderWithCustomer[];
-  }>("/api/sales/deliveries");
-  return transactions;
-}
-
-export async function closeDelivery(
-  docno: string,
-  lines: PickupLineUpdate[],
-): Promise<TxnHeaderWithCustomer> {
-  const { transaction } = await api.patch<{
-    transaction: TxnHeaderWithCustomer;
-  }>(`/api/transactions/${encodeURIComponent(docno)}/close-delivery`, {
-    lines,
-  });
-  return transaction;
-}
-
-export interface TxnLineInput {
-  wr_code: string;
-  qty: number;
-  uprice: number;
-}
-
-export interface CreateTransactionInput {
-  stncode: string | null;
-  cuscode: string | null;
-  type: TxnType;
-  payoption: PayOption | null;
-  lines: TxnLineInput[];
-  paylater?: boolean;
-  date?: string | null;
-}
-
-export interface CreatedTransaction {
-  wth_refno: number;
-  wth_docno: string;
-}
-
-export async function createTransaction(
-  input: CreateTransactionInput,
-): Promise<CreatedTransaction> {
-  const { transaction } = await api.post<{ transaction: CreatedTransaction }>(
-    "/api/sales",
-    input,
   );
   return transaction;
 }
@@ -164,14 +73,3 @@ export async function updateSale(
   return transaction;
 }
 
-export async function collectSalePayment(
-  docno: string,
-  amount: number,
-  payoption: PayOption | null = null,
-): Promise<TxnHeader> {
-  const { transaction } = await api.patch<{ transaction: TxnHeader }>(
-    `/api/transactions/${encodeURIComponent(docno)}/collect`,
-    { amount, payoption },
-  );
-  return transaction;
-}

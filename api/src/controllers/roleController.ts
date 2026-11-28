@@ -18,6 +18,19 @@ export const listRolesHandler = async (
   res.json({ roles });
 };
 
+export const listRoleOptionsHandler = async (
+  _req: Request,
+  res: Response
+): Promise<void> => {
+  const roles = await listRoles();
+  res.json({
+    roles: roles.map((r) => ({
+      role_name: r.role_name,
+      description: r.description,
+    })),
+  });
+};
+
 export const createRoleHandler = async (
   req: Request,
   res: Response

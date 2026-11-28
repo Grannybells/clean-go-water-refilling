@@ -243,7 +243,9 @@ export default function RolesScreen() {
         visible={modalOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => !saving && setModalOpen(false)}
+        onRequestClose={() => {
+          if (!saving) setModalOpen(false);
+        }}
       >
         <View className="flex-1 items-center justify-center bg-black/50 px-6">
           <View className="w-full max-w-md rounded-2xl bg-white p-5 shadow">

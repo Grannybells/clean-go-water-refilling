@@ -1,10 +1,10 @@
 import RequireModule from "@/components/RequireModule";
-import SalesScreen from "@/screens/SalesScreen";
+import TransactionScreen from "@/screens/TransactionScreen";
 
 export default function Transaction() {
   return (
     <RequireModule module="water.transaction.view">
-      <SalesScreen scope="today" />
+      <TransactionScreen />
     </RequireModule>
   );
 }

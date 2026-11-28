@@ -19,7 +19,9 @@ export interface RoleOption {
 }
 
 export async function listRoleOptions(): Promise<RoleOption[]> {
-  const { roles } = await api.get<{ roles: RoleOption[] }>("/api/roles");
+  const { roles } = await api.get<{ roles: RoleOption[] }>(
+    "/api/role-options",
+  );
   return roles;
 }
 
