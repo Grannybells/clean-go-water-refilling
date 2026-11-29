@@ -29,7 +29,7 @@ export interface TxnDetail {
   wr_desc: string | null;
 }
 
-export type WthStatus = 'C' | 'P' | 'D';
+export type WthStatus = 'C' | 'P';
 export type BalanceStatus = 'PD' | 'UP';
 
 const TXN_HEADER_SELECT = `

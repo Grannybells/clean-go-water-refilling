@@ -25,16 +25,10 @@ export async function closeTransaction(
   return transaction;
 }
 
-export async function listTransactions(
-  from?: string,
-  to?: string,
-): Promise<TxnHeader[]> {
-  const params = new URLSearchParams();
-  if (from) params.set("from", from);
-  if (to) params.set("to", to);
-  const qs = params.toString();
-  const path = qs ? `/api/transactions?${qs}` : "/api/transactions";
-  const { transactions } = await api.get<{ transactions: TxnHeader[] }>(path);
+export async function listTransactions(): Promise<TxnHeader[]> {
+  const { transactions } = await api.get<{ transactions: TxnHeader[] }>(
+    "/api/transactions",
+  );
   return transactions;
 }
 
@@ -55,4 +49,33 @@ export async function collectSalePayment(
     { amount, payoption },
   );
   return transaction;
+}
+
+export interface EditLineInput {
+  wr_code: string;
+  qty: number;
+  uprice: number;
+}
+
+export interface EditTransactionInput {
+  cuscode?: string | null;
+  type?: "WI" | "PU" | "DL";
+  payoption?: PayOption | null;
+  date?: string;
+  lines: EditLineInput[];
+}
+
+export async function editTransaction(
+  docno: string,
+  input: EditTransactionInput,
+): Promise<TxnWithDetails> {
+  const { transaction } = await api.patch<{ transaction: TxnWithDetails }>(
+    `/api/transactions/${encodeURIComponent(docno)}`,
+    input,
+  );
+  return transaction;
+}
+
+export async function deleteTransaction(docno: string): Promise<void> {
+  await api.delete(`/api/transactions/${encodeURIComponent(docno)}`);
 }

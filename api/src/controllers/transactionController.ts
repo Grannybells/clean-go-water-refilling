@@ -2,18 +2,22 @@ import { Request, Response } from 'express';
 import {
   closeTransaction,
   collectPayment,
+  deleteTransaction,
+  editTransaction,
   findTransactionByDocno,
   listTransactionDetails,
   listTransactions,
   type CloseLineUpdate,
+  type EditLineInput,
+  type EditTxnInput,
   type PayOption,
+  type TxnType,
 } from '../models/transactionModel';
 import { hasModule } from '../services/permissions';
 
-const VALID_PAYMENTS: PayOption[] = ['CS', 'QR', 'GC', 'CR'];
+const VALID_PAYMENTS: PayOption[] = ['CS', 'QR', 'GC', 'CH'];
+const VALID_TYPES: TxnType[] = ['WI', 'PU', 'DL'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-const todayUtcISO = (): string => new Date().toISOString().slice(0, 10);
 
 export const listTransactionsHandler = async (
   req: Request,
@@ -30,34 +34,7 @@ export const listTransactionsHandler = async (
     return;
   }
 
-  const today = todayUtcISO();
-  const rawFrom = typeof req.query.from === 'string' ? req.query.from : '';
-  const rawTo = typeof req.query.to === 'string' ? req.query.to : '';
-  if (rawFrom && !DATE_RE.test(rawFrom)) {
-    res.status(400).json({ message: 'from must be YYYY-MM-DD' });
-    return;
-  }
-  if (rawTo && !DATE_RE.test(rawTo)) {
-    res.status(400).json({ message: 'to must be YYYY-MM-DD' });
-    return;
-  }
-  const from = rawFrom || today;
-  const to = rawTo || today;
-  if (from > to) {
-    res.status(400).json({ message: 'from must be <= to' });
-    return;
-  }
-  if (
-    (from !== today || to !== today) &&
-    !hasModule(req.user.modules, 'water.transaction.backdate')
-  ) {
-    res.status(403).json({
-      message: "Forbidden: missing module 'water.transaction.backdate'",
-    });
-    return;
-  }
-
-  const transactions = await listTransactions(branchFilter, from, to);
+  const transactions = await listTransactions(branchFilter);
   res.json({ transactions });
 };
 
@@ -203,4 +180,145 @@ export const collectPaymentHandler = async (
 
   const refreshed = await findTransactionByDocno(docno);
   res.json({ transaction: refreshed, collected: rounded });
+};
+
+export const editTransactionHandler = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ message: 'Unauthorized' });
+    return;
+  }
+  const docno = req.params.docno;
+  const existing = await findTransactionByDocno(docno);
+  if (!existing) {
+    res.status(404).json({ message: 'Transaction not found' });
+    return;
+  }
+  if (
+    req.user.role !== 'owner' &&
+    existing.wth_stncode &&
+    req.user.contract?.branch_id !== existing.wth_stncode
+  ) {
+    res.status(403).json({ message: 'Forbidden: other branch' });
+    return;
+  }
+
+  const body = (req.body ?? {}) as {
+    cuscode?: unknown;
+    type?: unknown;
+    payoption?: unknown;
+    date?: unknown;
+    lines?: unknown;
+  };
+
+  const input: EditTxnInput = { lines: [] };
+
+  if (body.cuscode !== undefined) {
+    input.cuscode =
+      typeof body.cuscode === 'string' && body.cuscode ? body.cuscode : null;
+  }
+  if (body.type !== undefined) {
+    if (!VALID_TYPES.includes(body.type as TxnType)) {
+      res.status(400).json({
+        message: `type must be one of ${VALID_TYPES.join(', ')}`,
+      });
+      return;
+    }
+    input.type = body.type as TxnType;
+  }
+  if (body.payoption !== undefined) {
+    if (body.payoption === null || body.payoption === '') {
+      input.payoption = null;
+    } else if (VALID_PAYMENTS.includes(body.payoption as PayOption)) {
+      input.payoption = body.payoption as PayOption;
+    } else {
+      res.status(400).json({
+        message: `payoption must be one of ${VALID_PAYMENTS.join(', ')}`,
+      });
+      return;
+    }
+  }
+  if (body.date !== undefined && body.date !== null && body.date !== '') {
+    if (typeof body.date !== 'string' || !DATE_RE.test(body.date)) {
+      res.status(400).json({ message: 'date must be YYYY-MM-DD' });
+      return;
+    }
+    if (!hasModule(req.user.modules, 'water.transaction.backdate')) {
+      res.status(403).json({
+        message: "Forbidden: missing module 'water.transaction.backdate'",
+      });
+      return;
+    }
+    input.date = body.date;
+  }
+
+  if (!Array.isArray(body.lines) || body.lines.length === 0) {
+    res.status(400).json({ message: 'lines must be a non-empty array' });
+    return;
+  }
+  const lines: EditLineInput[] = [];
+  for (const raw of body.lines) {
+    const l = raw as { wr_code?: unknown; qty?: unknown; uprice?: unknown };
+    if (typeof l.wr_code !== 'string' || l.wr_code.length === 0) {
+      res.status(400).json({ message: 'each line needs a wr_code string' });
+      return;
+    }
+    const qty = Number(l.qty);
+    const uprice = Number(l.uprice);
+    if (!Number.isInteger(qty) || qty <= 0) {
+      res.status(400).json({ message: 'each line qty must be a positive integer' });
+      return;
+    }
+    if (!Number.isFinite(uprice) || uprice < 0) {
+      res.status(400).json({
+        message: 'each line uprice must be a non-negative number',
+      });
+      return;
+    }
+    lines.push({ wr_code: l.wr_code, qty, uprice });
+  }
+  input.lines = lines;
+
+  const result = await editTransaction(docno, input);
+  if (!result.ok) {
+    res.status(404).json({ message: 'Transaction not found' });
+    return;
+  }
+
+  const refreshed = await findTransactionByDocno(docno);
+  const details = await listTransactionDetails(docno);
+  res.json({ transaction: { header: refreshed, details } });
+};
+
+export const deleteTransactionHandler = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ message: 'Unauthorized' });
+    return;
+  }
+  const docno = req.params.docno;
+  const existing = await findTransactionByDocno(docno);
+  if (!existing) {
+    res.status(404).json({ message: 'Transaction not found' });
+    return;
+  }
+  if (
+    req.user.role !== 'owner' &&
+    existing.wth_stncode &&
+    req.user.contract?.branch_id !== existing.wth_stncode
+  ) {
+    res.status(403).json({ message: 'Forbidden: other branch' });
+    return;
+  }
+
+  const result = await deleteTransaction(docno);
+  if (!result.ok) {
+    res.status(404).json({ message: 'Transaction not found' });
+    return;
+  }
+  res.json({ ok: true, deletedDetails: result.deletedDetails });
 };

@@ -9,7 +9,7 @@ import {
   type WthStatus,
 } from "../models/salesModel";
 
-const VALID_STATUSES: WthStatus[] = ["C", "P", "D"];
+const VALID_STATUSES: WthStatus[] = ["C", "P"];
 const VALID_BAL_STATUSES: BalanceStatus[] = ["PD", "UP"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 

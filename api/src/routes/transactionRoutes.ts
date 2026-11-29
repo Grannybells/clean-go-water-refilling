@@ -2,6 +2,8 @@ import { Router } from 'express';
 import {
   closeTransactionHandler,
   collectPaymentHandler,
+  deleteTransactionHandler,
+  editTransactionHandler,
   getTransactionHandler,
   listTransactionsHandler,
 } from '../controllers/transactionController';
@@ -24,13 +26,23 @@ router.get(
 );
 router.patch(
   '/:docno/close',
-  requireModule('water.transaction.edit'),
+  requireModule('water.transaction.closed'),
   asyncHandler(closeTransactionHandler)
 );
 router.patch(
   '/:docno/collect',
-  requireModule('water.transaction.edit'),
+  requireModule('water.transaction.collect'),
   asyncHandler(collectPaymentHandler)
+);
+router.patch(
+  '/:docno',
+  requireModule('water.transaction.edit'),
+  asyncHandler(editTransactionHandler)
+);
+router.delete(
+  '/:docno',
+  requireModule('water.transaction.delete'),
+  asyncHandler(deleteTransactionHandler)
 );
 
 export default router;

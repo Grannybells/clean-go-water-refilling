@@ -9,7 +9,7 @@ import {
 import { hasModule } from '../services/permissions';
 
 const VALID_TYPES: PosTxnType[] = ['WI', 'PU', 'DL'];
-const VALID_PAYMENTS: PosPayOption[] = ['CS', 'QR', 'GC', 'CR'];
+const VALID_PAYMENTS: PosPayOption[] = ['CS', 'QR', 'GC', 'CH'];
 
 export const createPosTransHandler = async (
   req: Request,

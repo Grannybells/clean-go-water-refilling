@@ -19,7 +19,7 @@ export const PAY_LABEL: Record<string, string> = {
   CS: "Cash",
   QR: "QR.PH",
   GC: "GCash",
-  CR: "Credit",
+  CH: "Charge",
 };
 
 export const COLS = {

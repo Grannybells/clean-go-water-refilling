@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -52,7 +53,7 @@ export default function PosScreen() {
   const [custFormOpen, setCustFormOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [payment, setPayment] = useState<
-    "cash" | "qr" | "gcash" | "credit" | null
+    "cash" | "qr" | "gcash" | "charge" | null
   >(null);
   const [payLater, setPayLater] = useState(false);
   const [tendered, setTendered] = useState("");
@@ -65,7 +66,7 @@ export default function PosScreen() {
     at: Date;
     customer: Customer | null;
     mode: Fulfillment;
-    payment: "cash" | "qr" | "gcash" | "credit" | null;
+    payment: "cash" | "qr" | "gcash" | "charge" | null;
     payLater: boolean;
     tendered: number;
     change: number;
@@ -144,13 +145,13 @@ export default function PosScreen() {
     delivery: "DL",
   };
   const PAY_MAP: Record<
-    "cash" | "qr" | "gcash" | "credit",
-    "CS" | "QR" | "GC" | "CR"
+    "cash" | "qr" | "gcash" | "charge",
+    "CS" | "QR" | "GC" | "CH"
   > = {
     cash: "CS",
     qr: "QR",
     gcash: "GC",
-    credit: "CR",
+    charge: "CH",
   };
 
   async function submitTransaction() {
@@ -182,7 +183,7 @@ export default function PosScreen() {
         at: new Date(),
         customer,
         mode,
-        payment: payLater ? "credit" : payment,
+        payment: payLater ? "charge" : payment,
         payLater,
         tendered: payLater
           ? 0
@@ -778,12 +779,16 @@ export default function PosScreen() {
               </Text>
               <Pressable
                 onPress={() => {
-                  if (completedTxn) {
+                  const wasCompleted = completedTxn !== null;
+                  if (wasCompleted) {
                     setCompletedTxn(null);
                     clearCart();
                     setCustomer(null);
                   }
                   setCheckoutOpen(false);
+                  if (wasCompleted) {
+                    router.push("/transaction");
+                  }
                 }}
                 hitSlop={10}
                 className="h-9 w-9 items-center justify-center rounded-full active:bg-slate-100"
@@ -939,19 +944,19 @@ export default function PosScreen() {
                       </Text>
                     </Pressable>
                     <Pressable
-                      onPress={() => setPayment("credit")}
+                      onPress={() => setPayment("charge")}
                       className={`flex-1 items-center rounded-lg py-2 ${
-                        payment === "credit" ? "bg-white" : ""
+                        payment === "charge" ? "bg-white" : ""
                       }`}
                     >
                       <Text
                         className={`text-xs font-semibold ${
-                          payment === "credit"
+                          payment === "charge"
                             ? "text-brand-700"
                             : "text-slate-600"
                         }`}
                       >
-                        Credit
+                        Charge
                       </Text>
                     </Pressable>
                   </View>
@@ -1221,15 +1226,15 @@ export default function PosScreen() {
                     <Text className="text-[11px] text-slate-500">Payment</Text>
                     <Text className="text-[11px] font-semibold text-slate-800">
                       {completedTxn.payLater
-                        ? "Pay Later (credit)"
+                        ? "Pay Later (charge)"
                         : completedTxn.payment === "cash"
                           ? "Cash"
                           : completedTxn.payment === "qr"
                             ? "QR.PH"
                             : completedTxn.payment === "gcash"
                               ? "GCash"
-                              : completedTxn.payment === "credit"
-                                ? "Credit"
+                              : completedTxn.payment === "charge"
+                                ? "Charge"
                                 : "Unpaid — pending"}
                     </Text>
                   </View>

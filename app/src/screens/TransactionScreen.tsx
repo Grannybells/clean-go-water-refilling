@@ -23,16 +23,20 @@ import {
   shiftISODays,
   todayISODate,
 } from "@/lib/dates";
-import { formatPeso } from "@/lib/products";
+import { formatPeso, listWaterProducts } from "@/lib/products";
 import {
   closeTransaction,
   collectSalePayment,
+  deleteTransaction,
+  editTransaction,
   getTransaction,
   listTransactions,
+  type EditLineInput,
   type TxnDetail,
   type TxnHeader,
   type TxnWithDetails,
 } from "@/lib/transaction";
+import type { WaterProduct } from "@/types/product";
 import {
   BALANCE_LABEL,
   COLS,
@@ -43,11 +47,17 @@ import {
 } from "@/lib/txnDisplay";
 
 type CloseLineRow = TxnDetail & { pickupInput: string };
+type PresetKey = "today" | "7d" | "30d" | "month" | "all";
+
+type EditLineRow = EditLineInput & { label: string };
 
 export default function TransactionScreen() {
   const { hasModule } = useAuth();
-  const canEdit = hasModule("water.transaction.edit");
+  const canClose = hasModule("water.transaction.closed");
+  const canCollect = hasModule("water.transaction.collect");
   const canBackdate = hasModule("water.transaction.backdate");
+  const canEdit = hasModule("water.transaction.edit");
+  const canDelete = hasModule("water.transaction.delete");
   const [rows, setRows] = useState<TxnHeader[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -63,7 +73,7 @@ export default function TransactionScreen() {
   const [collectOpen, setCollectOpen] = useState(false);
   const [collectInput, setCollectInput] = useState("");
   const [collectPayOption, setCollectPayOption] = useState<
-    "CS" | "QR" | "GC" | "CR" | null
+    "CS" | "QR" | "GC" | "CH" | null
   >(null);
   const [collectError, setCollectError] = useState<string | null>(null);
   const [collecting, setCollecting] = useState(false);
@@ -73,6 +83,20 @@ export default function TransactionScreen() {
   const [closeActiveSeqno, setCloseActiveSeqno] = useState<number | null>(null);
   const [closing, setClosing] = useState(false);
   const [closeError, setCloseError] = useState<string | null>(null);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editType, setEditType] = useState<"WI" | "PU" | "DL">("WI");
+  const [editPayoption, setEditPayoption] = useState<
+    "CS" | "QR" | "GC" | "CH" | null
+  >(null);
+  const [editLines, setEditLines] = useState<EditLineRow[]>([]);
+  const [editing, setEditing] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [productPickerOpen, setProductPickerOpen] = useState(false);
+  const [products, setProducts] = useState<WaterProduct[]>([]);
+  const [productsLoading, setProductsLoading] = useState(false);
 
   function openCloseModal(mode: "pickup" | "delivery") {
     if (!selected) return;
@@ -194,27 +218,152 @@ export default function TransactionScreen() {
     }
   }
 
+  async function ensureProductsLoaded() {
+    if (products.length > 0 || productsLoading) return;
+    setProductsLoading(true);
+    try {
+      const list = await listWaterProducts();
+      setProducts(list);
+    } catch {
+      /* swallow — picker will show empty state */
+    } finally {
+      setProductsLoading(false);
+    }
+  }
+
+  function openEditModal() {
+    if (!selected) return;
+    const header = selected.header;
+    setEditType(header.wth_type);
+    setEditPayoption(
+      header.wth_payoption === "CS" ||
+        header.wth_payoption === "QR" ||
+        header.wth_payoption === "GC" ||
+        header.wth_payoption === "CH"
+        ? header.wth_payoption
+        : header.wth_payoption === "CR"
+          ? "CH"
+          : null,
+    );
+    setEditLines(
+      selected.details.map((d) => ({
+        wr_code: d.wtd_itemcode,
+        qty: Number(d.wtd_qty) || 1,
+        uprice: Number(d.wtd_uprice) || 0,
+        label: d.wr_desc ?? d.wtd_itemcode,
+      })),
+    );
+    setEditError(null);
+    setEditOpen(true);
+    void ensureProductsLoaded();
+  }
+
+  function updateEditLine(index: number, patch: Partial<EditLineRow>) {
+    setEditLines((prev) =>
+      prev.map((l, i) => (i === index ? { ...l, ...patch } : l)),
+    );
+  }
+
+  function removeEditLine(index: number) {
+    setEditLines((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  function addEditLine(product: WaterProduct) {
+    setEditLines((prev) => [
+      ...prev,
+      {
+        wr_code: product.wr_code,
+        qty: 1,
+        uprice: Number(product.wr_pup_uprice) || 0,
+        label: product.wr_desc,
+      },
+    ]);
+    setProductPickerOpen(false);
+  }
+
+  const editTotal = useMemo(
+    () =>
+      editLines.reduce(
+        (sum, l) => sum + (Number(l.qty) || 0) * (Number(l.uprice) || 0),
+        0,
+      ),
+    [editLines],
+  );
+
+  async function submitEdit() {
+    if (!selected) return;
+    if (editLines.length === 0) {
+      setEditError("Add at least one item.");
+      return;
+    }
+    for (const l of editLines) {
+      if (!Number.isInteger(l.qty) || l.qty <= 0) {
+        setEditError("Each line qty must be a positive integer.");
+        return;
+      }
+      if (!Number.isFinite(l.uprice) || l.uprice < 0) {
+        setEditError("Each line price must be a non-negative number.");
+        return;
+      }
+    }
+    setEditing(true);
+    setEditError(null);
+    try {
+      const updated = await editTransaction(selected.header.wth_docno, {
+        type: editType,
+        payoption: editPayoption,
+        lines: editLines.map((l) => ({
+          wr_code: l.wr_code,
+          qty: l.qty,
+          uprice: l.uprice,
+        })),
+      });
+      setSelected(updated);
+      setRows((prev) =>
+        prev.map((r) =>
+          r.wth_docno === updated.header.wth_docno ? updated.header : r,
+        ),
+      );
+      setEditOpen(false);
+    } catch (err) {
+      setEditError(
+        err instanceof ApiError ? err.message : "Could not save changes.",
+      );
+    } finally {
+      setEditing(false);
+    }
+  }
+
+  async function submitDelete() {
+    if (!selected) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteTransaction(selected.header.wth_docno);
+      setRows((prev) =>
+        prev.filter((r) => r.wth_docno !== selected.header.wth_docno),
+      );
+      setDeleteConfirmOpen(false);
+      setSelected(null);
+    } catch (err) {
+      setDeleteError(
+        err instanceof ApiError ? err.message : "Could not delete transaction.",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const load = useCallback(async () => {
     setError(null);
     try {
-      const today = todayISODate();
-      const rangeFrom = !canBackdate
-        ? today
-        : scopeMode === "all"
-          ? "0001-01-01"
-          : from;
-      const rangeTo = !canBackdate
-        ? today
-        : scopeMode === "all"
-          ? today
-          : to;
-      setRows(await listTransactions(rangeFrom, rangeTo));
+      setRows(await listTransactions());
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Could not load transactions.",
       );
     }
-  }, [canBackdate, scopeMode, from, to]);
+  }, []);
 
   useEffect(() => {
     void (async () => {
@@ -236,24 +385,59 @@ export default function TransactionScreen() {
     setRefreshing(false);
   }
 
+  const inRange = useCallback(
+    (row: TxnHeader): boolean => {
+      if (scopeMode === "all") return true;
+      const today = todayISODate();
+      // Default "Today" preset = live working list → filter by wth_datecreated
+      // so entries created today surface regardless of their business date.
+      // Any wider preset or custom range → filter by wth_date (business date).
+      const useDateCreated = from === today && to === today;
+      const iso = useDateCreated ? row.wth_datecreated : row.wth_date;
+      if (!iso) return false;
+      const d = String(iso).slice(0, 10);
+      return d >= from && d <= to;
+    },
+    [scopeMode, from, to],
+  );
+
+  const rangedRows = useMemo(
+    () => rows.filter((r) => inRange(r)),
+    [rows, inRange],
+  );
+
   const totals = useMemo(() => {
     let count = 0;
     let amount = 0;
     let balance = 0;
-    for (const r of rows) {
+    for (const r of rangedRows) {
       if (filter !== "ALL" && r.wth_type !== filter) continue;
       count += 1;
       amount += Number(r.wth_totalamt) || 0;
       balance += Number(r.wth_balanceamt) || 0;
     }
     return { count, amount, balance };
-  }, [rows, filter]);
+  }, [rangedRows, filter]);
 
   const visible = useMemo(
     () =>
-      filter === "ALL" ? rows : rows.filter((r) => r.wth_type === filter),
-    [rows, filter],
+      filter === "ALL"
+        ? rangedRows
+        : rangedRows.filter((r) => r.wth_type === filter),
+    [rangedRows, filter],
   );
+
+  const activePreset = useMemo((): PresetKey | null => {
+    if (scopeMode === "all") return "all";
+    const today = todayISODate();
+    if (from === today && to === today) return "today";
+    if (to === today) {
+      if (from === shiftISODays(today, -6)) return "7d";
+      if (from === shiftISODays(today, -29)) return "30d";
+      if (from === monthStartISO()) return "month";
+    }
+    return null;
+  }, [scopeMode, from, to]);
 
   async function openDetail(docno: string) {
     setDetailError(null);
@@ -345,15 +529,15 @@ export default function TransactionScreen() {
                       ["all", "All"],
                     ] as const
                   ).map(([key, label]) => {
-                    const active = key === "all" && scopeMode === "all";
+                    const active = activePreset === key;
                     return (
                       <Pressable
                         key={key}
                         onPress={() => applyPreset(key)}
-                        className={`rounded-full border px-2.5 py-1.5 ${
+                        className={`rounded-full px-2.5 py-1.5 ${
                           active
-                            ? "border-brand-500 bg-brand-100 active:bg-brand-200"
-                            : "border-slate-200 bg-white active:bg-slate-100"
+                            ? "bg-brand-100 active:bg-brand-200"
+                            : "bg-slate-100 active:bg-slate-200"
                         }`}
                       >
                         <Text
@@ -370,7 +554,7 @@ export default function TransactionScreen() {
                 {scopeMode === "range" ? (
                   <Pressable
                     onPress={() => setRangePickerOpen(true)}
-                    className="flex-row items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1.5 active:bg-brand-100"
+                    className="flex-row items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1.5 active:bg-brand-100"
                   >
                     <Ionicons
                       name="calendar-outline"
@@ -384,7 +568,7 @@ export default function TransactionScreen() {
                     </Text>
                   </Pressable>
                 ) : (
-                  <View className="flex-row items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1.5">
+                  <View className="flex-row items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1.5">
                     <Ionicons
                       name="infinite-outline"
                       size={13}
@@ -399,10 +583,10 @@ export default function TransactionScreen() {
             ) : null}
             <Pressable
               onPress={() => router.push("/pos")}
-              className="flex-row items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-3 py-1.5 active:bg-brand-100"
+              className="flex-row items-center gap-1.5 rounded-full bg-brand-600 px-3 py-1.5 shadow-sm active:bg-brand-700"
             >
-              <Ionicons name="add" size={15} color="#1858b8" />
-              <Text className="text-sm font-semibold text-brand-700">
+              <Ionicons name="add" size={14} color="#ffffff" />
+              <Text className="text-xs font-semibold text-white">
                 New Order
               </Text>
             </Pressable>
@@ -656,6 +840,11 @@ export default function TransactionScreen() {
                   <Text className="text-[10px] text-slate-400">
                     Entered {formatDateTime(selected.header.wth_datecreated)}
                   </Text>
+                  {selected.header.customer_name ? (
+                    <Text className="mt-1 text-xs font-semibold text-slate-700">
+                      {selected.header.customer_name}
+                    </Text>
+                  ) : null}
                   {selected.header.wth_cuscode ? (
                     <Text className="text-[11px] text-slate-500">
                       {selected.header.wth_cuscode}
@@ -781,47 +970,112 @@ export default function TransactionScreen() {
               </View>
             ) : null}
 
-            {canEdit && selected ? (
-              <View className="mt-4 gap-2">
-                {selected.header.wth_type === "PU" &&
-                selected.header.wth_status === "P" ? (
-                  <Pressable
-                    disabled={detailLoading}
-                    onPress={() => openCloseModal("pickup")}
-                    className="flex-row items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 active:bg-emerald-700"
-                  >
-                    <Ionicons name="checkmark" size={16} color="#ffffff" />
-                    <Text className="text-sm font-semibold text-white">
-                      Mark as Closed
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {selected.header.wth_type === "DL" &&
-                selected.header.wth_status === "P" ? (
-                  <Pressable
-                    disabled={detailLoading}
-                    onPress={() => openCloseModal("delivery")}
-                    className="flex-row items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 active:bg-sky-700"
-                  >
-                    <Ionicons name="car" size={16} color="#ffffff" />
-                    <Text className="text-sm font-semibold text-white">
-                      Mark as Delivered
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {selected.header.wth_balancestatus === "UP" ? (
-                  <Pressable
-                    onPress={() => openCollect()}
-                    className="flex-row items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-2.5 active:bg-amber-700"
-                  >
-                    <Ionicons name="cash" size={16} color="#ffffff" />
-                    <Text className="text-sm font-semibold text-white">
-                      Collect Payment
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
+            {selected
+              ? (() => {
+                  const showClosePickup =
+                    canClose &&
+                    selected.header.wth_type === "PU" &&
+                    selected.header.wth_status === "P";
+                  const showCloseDelivery =
+                    canClose &&
+                    selected.header.wth_type === "DL" &&
+                    selected.header.wth_status === "P";
+                  const showCollect =
+                    canCollect && selected.header.wth_balancestatus === "UP";
+                  const showEdit = canEdit;
+                  const showDelete = canDelete;
+                  if (
+                    !showClosePickup &&
+                    !showCloseDelivery &&
+                    !showCollect &&
+                    !showEdit &&
+                    !showDelete
+                  ) {
+                    return null;
+                  }
+                  return (
+                    <View className="mt-4 gap-2">
+                      {showClosePickup ? (
+                        <Pressable
+                          disabled={detailLoading}
+                          onPress={() => openCloseModal("pickup")}
+                          className="flex-row items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 active:bg-emerald-700"
+                        >
+                          <Ionicons
+                            name="checkmark"
+                            size={16}
+                            color="#ffffff"
+                          />
+                          <Text className="text-sm font-semibold text-white">
+                            Mark as Closed
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                      {showCloseDelivery ? (
+                        <Pressable
+                          disabled={detailLoading}
+                          onPress={() => openCloseModal("delivery")}
+                          className="flex-row items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 active:bg-sky-700"
+                        >
+                          <Ionicons name="car" size={16} color="#ffffff" />
+                          <Text className="text-sm font-semibold text-white">
+                            Mark as Delivered
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                      {showCollect ? (
+                        <Pressable
+                          onPress={() => openCollect()}
+                          className="flex-row items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-2.5 active:bg-amber-700"
+                        >
+                          <Ionicons name="cash" size={16} color="#ffffff" />
+                          <Text className="text-sm font-semibold text-white">
+                            Collect Payment
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                      {showEdit || showDelete ? (
+                        <View className="flex-row gap-2">
+                          {showEdit ? (
+                            <Pressable
+                              disabled={detailLoading}
+                              onPress={openEditModal}
+                              className="flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-slate-100 px-4 py-2.5 active:bg-slate-200"
+                            >
+                              <Ionicons
+                                name="create-outline"
+                                size={16}
+                                color="#334155"
+                              />
+                              <Text className="text-sm font-semibold text-slate-700">
+                                Edit
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                          {showDelete ? (
+                            <Pressable
+                              onPress={() => {
+                                setDeleteError(null);
+                                setDeleteConfirmOpen(true);
+                              }}
+                              className="flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-rose-50 px-4 py-2.5 active:bg-rose-100"
+                            >
+                              <Ionicons
+                                name="trash-outline"
+                                size={16}
+                                color="#b91c1c"
+                              />
+                              <Text className="text-sm font-semibold text-rose-700">
+                                Delete
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })()
+              : null}
 
             <Pressable
               onPress={() => setSelected(null)}
@@ -878,7 +1132,7 @@ export default function TransactionScreen() {
                       ["CS", "Cash"],
                       ["QR", "QR.PH"],
                       ["GC", "GCash"],
-                      ["CR", "Credit"],
+                      ["CH", "Charge"],
                     ] as const
                   ).map(([key, label]) => {
                     const active = collectPayOption === key;
@@ -1058,15 +1312,25 @@ export default function TransactionScreen() {
                     : "Mark delivered"}
                 </Text>
                 {selected ? (
-                  <Text
-                    className="text-[11px] text-slate-500"
-                    numberOfLines={1}
-                  >
-                    #{selected.header.wth_docno}
-                    {selected.header.wth_cuscode
-                      ? ` · ${selected.header.wth_cuscode}`
-                      : ""}
-                  </Text>
+                  <>
+                    {selected.header.customer_name ? (
+                      <Text
+                        className="text-xs font-semibold text-slate-700"
+                        numberOfLines={1}
+                      >
+                        {selected.header.customer_name}
+                      </Text>
+                    ) : null}
+                    <Text
+                      className="text-[11px] text-slate-500"
+                      numberOfLines={1}
+                    >
+                      #{selected.header.wth_docno}
+                      {selected.header.wth_cuscode
+                        ? ` · ${selected.header.wth_cuscode}`
+                        : ""}
+                    </Text>
+                  </>
                 ) : null}
               </View>
               <Pressable
@@ -1208,6 +1472,360 @@ export default function TransactionScreen() {
                 )}
               </Pressable>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={deleteConfirmOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() =>
+          deleting ? undefined : setDeleteConfirmOpen(false)
+        }
+      >
+        <View className="flex-1 items-center justify-center bg-black/50 px-6">
+          <View className="w-full max-w-sm rounded-2xl bg-white p-5 shadow">
+            <View className="flex-row items-center gap-3">
+              <View className="h-10 w-10 items-center justify-center rounded-full bg-rose-100">
+                <Ionicons name="trash" size={18} color="#b91c1c" />
+              </View>
+              <Text className="text-lg font-bold text-slate-900">
+                Delete transaction?
+              </Text>
+            </View>
+            <Text className="mt-3 text-sm text-slate-600">
+              This will permanently remove #{selected?.header.wth_docno ?? ""}{" "}
+              and all its line items. This action cannot be undone.
+            </Text>
+            {deleteError ? (
+              <View className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3">
+                <Text className="text-xs text-red-700">{deleteError}</Text>
+              </View>
+            ) : null}
+            <View className="mt-4 flex-row gap-3">
+              <Pressable
+                onPress={() => setDeleteConfirmOpen(false)}
+                disabled={deleting}
+                className="flex-1 rounded-xl bg-slate-100 px-4 py-3 active:bg-slate-200"
+              >
+                <Text className="text-center text-sm font-semibold text-slate-700">
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void submitDelete()}
+                disabled={deleting}
+                className={`flex-1 rounded-xl px-4 py-3 ${
+                  deleting ? "bg-rose-400" : "bg-rose-600 active:bg-rose-700"
+                }`}
+              >
+                {deleting ? (
+                  <ActivityIndicator color="#ffffff" />
+                ) : (
+                  <Text className="text-center text-sm font-semibold text-white">
+                    Delete
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={editOpen}
+        transparent
+        animationType="none"
+        onRequestClose={() => (editing ? undefined : setEditOpen(false))}
+      >
+        <View className="flex-1 items-center justify-center bg-black/50 px-6">
+          <View className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow">
+            <View className="flex-row items-center justify-between">
+              <View className="flex-1 pr-2">
+                <Text className="text-lg font-bold text-slate-900">
+                  Edit transaction
+                </Text>
+                {selected ? (
+                  <Text
+                    className="text-[11px] text-slate-500"
+                    numberOfLines={1}
+                  >
+                    #{selected.header.wth_docno}
+                    {selected.header.customer_name
+                      ? ` · ${selected.header.customer_name}`
+                      : ""}
+                  </Text>
+                ) : null}
+              </View>
+              <Pressable
+                onPress={() => !editing && setEditOpen(false)}
+                hitSlop={10}
+                className="h-9 w-9 items-center justify-center rounded-full active:bg-slate-100"
+              >
+                <Ionicons name="close" size={20} color="#475569" />
+              </Pressable>
+            </View>
+
+            <ScrollView style={{ maxHeight: 460 }} className="mt-4">
+              <Text className="mb-1 text-sm font-medium text-slate-700">
+                Type
+              </Text>
+              <View className="flex-row rounded-xl bg-slate-100 p-1">
+                {(
+                  [
+                    ["WI", "Walk-in"],
+                    ["PU", "Pickup"],
+                    ["DL", "Delivery"],
+                  ] as const
+                ).map(([key, label]) => {
+                  const active = editType === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => setEditType(key)}
+                      disabled={editing}
+                      className={`flex-1 items-center rounded-lg py-2 ${
+                        active ? "bg-white" : ""
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-semibold ${
+                          active ? "text-brand-700" : "text-slate-600"
+                        }`}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text className="mb-1 mt-4 text-sm font-medium text-slate-700">
+                Payment method
+              </Text>
+              <View className="flex-row rounded-xl bg-slate-100 p-1">
+                {(
+                  [
+                    ["CS", "Cash"],
+                    ["QR", "QR.PH"],
+                    ["GC", "GCash"],
+                    ["CH", "Charge"],
+                  ] as const
+                ).map(([key, label]) => {
+                  const active = editPayoption === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => setEditPayoption(key)}
+                      disabled={editing}
+                      className={`flex-1 items-center rounded-lg py-2 ${
+                        active ? "bg-white" : ""
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-semibold ${
+                          active ? "text-brand-700" : "text-slate-600"
+                        }`}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View className="mb-1 mt-4 flex-row items-center justify-between">
+                <Text className="text-sm font-medium text-slate-700">
+                  Items
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    void ensureProductsLoaded();
+                    setProductPickerOpen(true);
+                  }}
+                  disabled={editing}
+                  className="flex-row items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 active:bg-brand-100"
+                >
+                  <Ionicons name="add" size={13} color="#1858b8" />
+                  <Text className="text-xs font-semibold text-brand-700">
+                    Add Item
+                  </Text>
+                </Pressable>
+              </View>
+
+              {editLines.length === 0 ? (
+                <Text className="rounded-xl bg-slate-50 p-3 text-center text-xs text-slate-500">
+                  No items yet. Tap Add Item.
+                </Text>
+              ) : (
+                editLines.map((l, idx) => (
+                  <View
+                    key={`${l.wr_code}-${idx}`}
+                    className="mb-2 rounded-xl bg-slate-50 p-3"
+                  >
+                    <View className="flex-row items-center justify-between">
+                      <Text
+                        className="flex-1 pr-2 text-sm font-medium text-slate-900"
+                        numberOfLines={1}
+                      >
+                        {l.label}
+                      </Text>
+                      <Pressable
+                        onPress={() => removeEditLine(idx)}
+                        disabled={editing}
+                        hitSlop={8}
+                      >
+                        <Ionicons
+                          name="trash-outline"
+                          size={16}
+                          color="#b91c1c"
+                        />
+                      </Pressable>
+                    </View>
+                    <View className="mt-2 flex-row gap-2">
+                      <View className="flex-1">
+                        <Text className="text-[10px] font-semibold uppercase text-slate-500">
+                          Qty
+                        </Text>
+                        <TextInput
+                          value={String(l.qty)}
+                          onChangeText={(t) =>
+                            updateEditLine(idx, {
+                              qty: Math.max(
+                                0,
+                                Math.floor(
+                                  Number(t.replace(/[^0-9]/g, "")) || 0,
+                                ),
+                              ),
+                            })
+                          }
+                          keyboardType="number-pad"
+                          editable={!editing}
+                          className="mt-0.5 rounded-lg bg-white px-2 py-1.5 text-sm text-slate-900"
+                        />
+                      </View>
+                      <View className="flex-1">
+                        <Text className="text-[10px] font-semibold uppercase text-slate-500">
+                          Unit price
+                        </Text>
+                        <Text className="mt-2 text-sm text-slate-700">
+                          {formatPeso(l.uprice)}
+                        </Text>
+                      </View>
+                      <View className="flex-1">
+                        <Text className="text-[10px] font-semibold uppercase text-slate-500">
+                          Subtotal
+                        </Text>
+                        <Text className="mt-2 text-sm font-semibold text-slate-900">
+                          {formatPeso(l.qty * l.uprice)}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                ))
+              )}
+
+              <View className="mt-3 flex-row items-center justify-between rounded-xl bg-slate-50 px-3 py-2">
+                <Text className="text-sm font-semibold uppercase tracking-wide text-slate-600">
+                  New total
+                </Text>
+                <Text className="text-lg font-bold text-slate-900">
+                  {formatPeso(editTotal)}
+                </Text>
+              </View>
+
+              {editError ? (
+                <View className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3">
+                  <Text className="text-xs text-red-700">{editError}</Text>
+                </View>
+              ) : null}
+            </ScrollView>
+
+            <View className="mt-4 flex-row gap-3">
+              <Pressable
+                onPress={() => setEditOpen(false)}
+                disabled={editing}
+                className="flex-1 rounded-xl bg-slate-100 px-4 py-3 active:bg-slate-200"
+              >
+                <Text className="text-center text-sm font-semibold text-slate-700">
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void submitEdit()}
+                disabled={editing}
+                className={`flex-1 rounded-xl px-4 py-3 ${
+                  editing
+                    ? "bg-brand-500/60"
+                    : "bg-brand-600 active:bg-brand-700"
+                }`}
+              >
+                {editing ? (
+                  <ActivityIndicator color="#ffffff" />
+                ) : (
+                  <Text className="text-center text-sm font-semibold text-white">
+                    Save
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={productPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setProductPickerOpen(false)}
+      >
+        <View className="flex-1 items-center justify-center bg-black/50 px-6">
+          <View className="w-full max-w-md rounded-2xl bg-white p-5 shadow">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-lg font-bold text-slate-900">Add item</Text>
+              <Pressable
+                onPress={() => setProductPickerOpen(false)}
+                hitSlop={10}
+                className="h-9 w-9 items-center justify-center rounded-full active:bg-slate-100"
+              >
+                <Ionicons name="close" size={20} color="#475569" />
+              </Pressable>
+            </View>
+            {productsLoading ? (
+              <View className="py-6">
+                <ActivityIndicator />
+              </View>
+            ) : products.length === 0 ? (
+              <Text className="mt-3 rounded-xl bg-slate-50 p-3 text-center text-xs text-slate-500">
+                No products available.
+              </Text>
+            ) : (
+              <ScrollView style={{ maxHeight: 340 }} className="mt-3">
+                {products.map((p) => (
+                  <Pressable
+                    key={p.wr_code}
+                    onPress={() => addEditLine(p)}
+                    className="mb-2 flex-row items-center justify-between rounded-xl bg-slate-50 p-3 active:bg-slate-100"
+                  >
+                    <View className="flex-1 pr-2">
+                      <Text
+                        className="text-sm font-medium text-slate-900"
+                        numberOfLines={1}
+                      >
+                        {p.wr_desc}
+                      </Text>
+                      <Text className="text-[11px] text-slate-500">
+                        {p.wr_code}
+                      </Text>
+                    </View>
+                    <Text className="text-sm font-semibold text-slate-900">
+                      {formatPeso(Number(p.wr_pup_uprice) || 0)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            )}
           </View>
         </View>
       </Modal>

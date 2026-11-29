@@ -1,7 +1,7 @@
 import { api } from "./api";
 
 export type PosTxnType = "WI" | "PU" | "DL";
-export type PosPayOption = "CS" | "QR" | "GC" | "CR";
+export type PosPayOption = "CS" | "QR" | "GC" | "CH";
 
 export interface PosTxnLineInput {
   wr_code: string;

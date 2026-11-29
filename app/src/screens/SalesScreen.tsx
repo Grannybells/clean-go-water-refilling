@@ -38,6 +38,8 @@ import {
   statusClasses,
 } from "@/lib/txnDisplay";
 
+type PresetKey = "today" | "7d" | "30d" | "month" | "all";
+
 export default function SalesScreen() {
   const [rows, setRows] = useState<TxnHeader[]>([]);
   const [loading, setLoading] = useState(true);
@@ -141,6 +143,18 @@ export default function SalesScreen() {
     [rows, filter],
   );
 
+  const activePreset = useMemo((): PresetKey | null => {
+    if (scopeMode === "all") return "all";
+    const today = todayISODate();
+    if (from === today && to === today) return "today";
+    if (to === today) {
+      if (from === shiftISODays(today, -6)) return "7d";
+      if (from === shiftISODays(today, -29)) return "30d";
+      if (from === monthStartISO()) return "month";
+    }
+    return null;
+  }, [scopeMode, from, to]);
+
   async function openDetail(docno: string) {
     setDetailError(null);
     setDetailLoading(true);
@@ -229,15 +243,15 @@ export default function SalesScreen() {
                   ["all", "All"],
                 ] as const
               ).map(([key, label]) => {
-                const active = key === "all" && scopeMode === "all";
+                const active = activePreset === key;
                 return (
                   <Pressable
                     key={key}
                     onPress={() => applyPreset(key)}
-                    className={`rounded-full border px-2.5 py-1.5 ${
+                    className={`rounded-full px-2.5 py-1.5 ${
                       active
-                        ? "border-brand-500 bg-brand-100 active:bg-brand-200"
-                        : "border-slate-200 bg-white active:bg-slate-100"
+                        ? "bg-brand-100 active:bg-brand-200"
+                        : "bg-slate-100 active:bg-slate-200"
                     }`}
                   >
                     <Text
@@ -255,7 +269,7 @@ export default function SalesScreen() {
             {scopeMode === "range" ? (
               <Pressable
                 onPress={() => setRangePickerOpen(true)}
-                className="flex-row items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1.5 active:bg-brand-100"
+                className="flex-row items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1.5 active:bg-brand-100"
               >
                 <Ionicons name="calendar-outline" size={13} color="#1858b8" />
                 <Text className="text-xs font-semibold text-brand-700">
@@ -265,7 +279,7 @@ export default function SalesScreen() {
                 </Text>
               </Pressable>
             ) : (
-              <View className="flex-row items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1.5">
+              <View className="flex-row items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1.5">
                 <Ionicons name="infinite-outline" size={13} color="#1858b8" />
                 <Text className="text-xs font-semibold text-brand-700">
                   All time
@@ -672,6 +686,11 @@ export default function SalesScreen() {
                   <Text className="text-[10px] text-slate-400">
                     Entered {formatDateTime(selected.header.wth_datecreated)}
                   </Text>
+                  {selected.header.customer_name ? (
+                    <Text className="mt-1 text-xs font-semibold text-slate-700">
+                      {selected.header.customer_name}
+                    </Text>
+                  ) : null}
                   {selected.header.wth_cuscode ? (
                     <Text className="text-[11px] text-slate-500">
                       {selected.header.wth_cuscode}

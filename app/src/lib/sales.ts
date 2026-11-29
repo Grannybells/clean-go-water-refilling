@@ -1,7 +1,7 @@
 import { api } from "./api";
 
 export type TxnType = "WI" | "PU" | "DL";
-export type PayOption = "CS" | "QR" | "GC" | "CR";
+export type PayOption = "CS" | "QR" | "GC" | "CH";
 
 export interface TxnHeader {
   wth_refno: number;
