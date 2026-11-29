@@ -23,7 +23,7 @@ import {
   shiftISODays,
   todayISODate,
 } from "@/lib/dates";
-import { formatPeso, listWaterProducts } from "@/lib/products";
+import { formatPeso, listWaterProducts, unitPriceFor } from "@/lib/products";
 import {
   closeTransaction,
   collectSalePayment,
@@ -231,6 +231,56 @@ export default function TransactionScreen() {
     }
   }
 
+  const priceFor = useCallback(
+    (wr_code: string, qty: number, type: "WI" | "PU" | "DL"): number | null => {
+      const p = products.find((x) => x.wr_code === wr_code);
+      if (!p) return null;
+      const mode =
+        type === "DL" ? "delivery" : type === "PU" ? "pickup" : "walkin";
+      return unitPriceFor(p, mode, qty);
+    },
+    [products],
+  );
+
+  const pickerProducts = useMemo(() => {
+    if (editType !== "DL") return products;
+    return products.filter(
+      (p) =>
+        p.wr_del_uprice !== null &&
+        p.wr_conttype !== "B" &&
+        p.wr_conttype !== "L",
+    );
+  }, [products, editType]);
+
+  const pickerSections = useMemo(() => {
+    const CONTTYPE_ORDER: Array<"G" | "B" | "L"> = ["G", "B", "L"];
+    const CONTTYPE_LABEL: Record<string, string> = {
+      G: "Gallon",
+      B: "Bottle",
+      L: "Pet Bottle",
+    };
+    const groups = new Map<string, WaterProduct[]>();
+    for (const p of pickerProducts) {
+      const k = p.wr_conttype ?? "";
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k)!.push(p);
+    }
+    const ordered: Array<{ title: string; data: WaterProduct[] }> = [];
+    for (const k of CONTTYPE_ORDER) {
+      const g = groups.get(k);
+      if (g && g.length > 0) {
+        ordered.push({ title: CONTTYPE_LABEL[k], data: g });
+        groups.delete(k);
+      }
+    }
+    for (const [k, g] of groups) {
+      if (g.length > 0) {
+        ordered.push({ title: CONTTYPE_LABEL[k] ?? k ?? "Other", data: g });
+      }
+    }
+    return ordered;
+  }, [pickerProducts]);
+
   function openEditModal() {
     if (!selected) return;
     const header = selected.header;
@@ -258,9 +308,38 @@ export default function TransactionScreen() {
     void ensureProductsLoaded();
   }
 
+  useEffect(() => {
+    if (!editOpen || products.length === 0) return;
+    setEditLines((prev) =>
+      prev.map((l) => {
+        const p = products.find((x) => x.wr_code === l.wr_code);
+        // Hidden under DL (bottle / pet bottle) — keep its last known price so
+        // it comes back correctly when the user switches away from delivery.
+        if (
+          editType === "DL" &&
+          p &&
+          (p.wr_conttype === "B" || p.wr_conttype === "L")
+        ) {
+          return l;
+        }
+        const price = priceFor(l.wr_code, l.qty, editType);
+        if (price === null) return l;
+        return { ...l, uprice: price };
+      }),
+    );
+  }, [editType, products, editOpen, priceFor]);
+
   function updateEditLine(index: number, patch: Partial<EditLineRow>) {
     setEditLines((prev) =>
-      prev.map((l, i) => (i === index ? { ...l, ...patch } : l)),
+      prev.map((l, i) => {
+        if (i !== index) return l;
+        const merged = { ...l, ...patch };
+        if (patch.qty !== undefined) {
+          const price = priceFor(merged.wr_code, merged.qty, editType);
+          if (price !== null) merged.uprice = price;
+        }
+        return merged;
+      }),
     );
   }
 
@@ -269,34 +348,47 @@ export default function TransactionScreen() {
   }
 
   function addEditLine(product: WaterProduct) {
+    const price = priceFor(product.wr_code, 1, editType);
     setEditLines((prev) => [
       ...prev,
       {
         wr_code: product.wr_code,
         qty: 1,
-        uprice: Number(product.wr_pup_uprice) || 0,
+        uprice: price ?? (Number(product.wr_pup_uprice) || 0),
         label: product.wr_desc,
       },
     ]);
     setProductPickerOpen(false);
   }
 
+  const visibleEditLines = useMemo(() => {
+    const result: Array<EditLineRow & { _idx: number }> = [];
+    editLines.forEach((l, idx) => {
+      if (editType === "DL") {
+        const p = products.find((x) => x.wr_code === l.wr_code);
+        if (p && (p.wr_conttype === "B" || p.wr_conttype === "L")) return;
+      }
+      result.push({ ...l, _idx: idx });
+    });
+    return result;
+  }, [editLines, editType, products]);
+
   const editTotal = useMemo(
     () =>
-      editLines.reduce(
+      visibleEditLines.reduce(
         (sum, l) => sum + (Number(l.qty) || 0) * (Number(l.uprice) || 0),
         0,
       ),
-    [editLines],
+    [visibleEditLines],
   );
 
   async function submitEdit() {
     if (!selected) return;
-    if (editLines.length === 0) {
+    if (visibleEditLines.length === 0) {
       setEditError("Add at least one item.");
       return;
     }
-    for (const l of editLines) {
+    for (const l of visibleEditLines) {
       if (!Number.isInteger(l.qty) || l.qty <= 0) {
         setEditError("Each line qty must be a positive integer.");
         return;
@@ -312,7 +404,7 @@ export default function TransactionScreen() {
       const updated = await editTransaction(selected.header.wth_docno, {
         type: editType,
         payoption: editPayoption,
-        lines: editLines.map((l) => ({
+        lines: visibleEditLines.map((l) => ({
           wr_code: l.wr_code,
           qty: l.qty,
           uprice: l.uprice,
@@ -1654,14 +1746,14 @@ export default function TransactionScreen() {
                 </Pressable>
               </View>
 
-              {editLines.length === 0 ? (
+              {visibleEditLines.length === 0 ? (
                 <Text className="rounded-xl bg-slate-50 p-3 text-center text-xs text-slate-500">
                   No items yet. Tap Add Item.
                 </Text>
               ) : (
-                editLines.map((l, idx) => (
+                visibleEditLines.map((l) => (
                   <View
-                    key={`${l.wr_code}-${idx}`}
+                    key={`${l.wr_code}-${l._idx}`}
                     className="mb-2 rounded-xl bg-slate-50 p-3"
                   >
                     <View className="flex-row items-center justify-between">
@@ -1672,7 +1764,7 @@ export default function TransactionScreen() {
                         {l.label}
                       </Text>
                       <Pressable
-                        onPress={() => removeEditLine(idx)}
+                        onPress={() => removeEditLine(l._idx)}
                         disabled={editing}
                         hitSlop={8}
                       >
@@ -1691,7 +1783,7 @@ export default function TransactionScreen() {
                         <TextInput
                           value={String(l.qty)}
                           onChangeText={(t) =>
-                            updateEditLine(idx, {
+                            updateEditLine(l._idx, {
                               qty: Math.max(
                                 0,
                                 Math.floor(
@@ -1796,33 +1888,40 @@ export default function TransactionScreen() {
               <View className="py-6">
                 <ActivityIndicator />
               </View>
-            ) : products.length === 0 ? (
+            ) : pickerProducts.length === 0 ? (
               <Text className="mt-3 rounded-xl bg-slate-50 p-3 text-center text-xs text-slate-500">
                 No products available.
               </Text>
             ) : (
               <ScrollView style={{ maxHeight: 340 }} className="mt-3">
-                {products.map((p) => (
-                  <Pressable
-                    key={p.wr_code}
-                    onPress={() => addEditLine(p)}
-                    className="mb-2 flex-row items-center justify-between rounded-xl bg-slate-50 p-3 active:bg-slate-100"
-                  >
-                    <View className="flex-1 pr-2">
-                      <Text
-                        className="text-sm font-medium text-slate-900"
-                        numberOfLines={1}
-                      >
-                        {p.wr_desc}
-                      </Text>
-                      <Text className="text-[11px] text-slate-500">
-                        {p.wr_code}
-                      </Text>
-                    </View>
-                    <Text className="text-sm font-semibold text-slate-900">
-                      {formatPeso(Number(p.wr_pup_uprice) || 0)}
+                {pickerSections.map((section) => (
+                  <View key={section.title} className="mb-3">
+                    <Text className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      {section.title}
                     </Text>
-                  </Pressable>
+                    {section.data.map((p) => (
+                      <Pressable
+                        key={p.wr_code}
+                        onPress={() => addEditLine(p)}
+                        className="mb-2 flex-row items-center justify-between rounded-xl bg-slate-50 p-3 active:bg-slate-100"
+                      >
+                        <View className="flex-1 pr-2">
+                          <Text
+                            className="text-sm font-medium text-slate-900"
+                            numberOfLines={1}
+                          >
+                            {p.wr_desc}
+                          </Text>
+                          <Text className="text-[11px] text-slate-500">
+                            {p.wr_code}
+                          </Text>
+                        </View>
+                        <Text className="text-sm font-semibold text-slate-900">
+                          {formatPeso(priceFor(p.wr_code, 1, editType) ?? 0)}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
                 ))}
               </ScrollView>
             )}
