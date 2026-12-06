@@ -3,7 +3,7 @@
     "name": "cleanAndGo",
     "slug": "clean-and-go",
     "scheme": "cleanandgo",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },

@@ -28,6 +28,7 @@ export const createPosTransHandler = async (
     lines?: unknown;
     paylater?: unknown;
     date?: unknown;
+    closed?: unknown;
   };
 
   let date: string | null = null;
@@ -65,6 +66,22 @@ export const createPosTransHandler = async (
       message: 'payoption is required for walk-in transactions',
     });
     return;
+  }
+
+  const closed = body.closed === true;
+  if (closed) {
+    if (!date) {
+      res.status(400).json({
+        message: 'closed requires a backdated date',
+      });
+      return;
+    }
+    if (body.type !== 'PU' && body.type !== 'DL') {
+      res.status(400).json({
+        message: 'closed applies only to pickup or delivery transactions',
+      });
+      return;
+    }
   }
 
   const cuscode =
@@ -120,6 +137,7 @@ export const createPosTransHandler = async (
     lines,
     paylater,
     date,
+    closed,
   };
 
   const created = await createPosTransaction(input);

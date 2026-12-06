@@ -11,9 +11,11 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
 
 import CustomerFormModal from "@/components/CustomerFormModal";
+import PrinterSetupModal from "@/components/PrinterSetupModal";
 import { useTransactionDate } from "@/context/TransactionDateContext";
 import { formatDate } from "@/lib/dates";
 import { useAuth } from "@/context/AuthContext";
@@ -22,6 +24,7 @@ import { listCustomers } from "@/lib/customers";
 import { formatPeso, listWaterProducts, unitPriceFor } from "@/lib/products";
 import { getCachedSettings } from "@/lib/settings";
 import { createTransaction } from "@/lib/pos";
+import { printReceipt } from "@/lib/printer";
 import type { Customer } from "@/types/customer";
 import type { CartLine, Fulfillment, WaterProduct } from "@/types/product";
 import type { Settings } from "@/types/settings";
@@ -38,8 +41,32 @@ function conttypeLabel(code: string | null): string {
   return CONTTYPE_LABELS[code] ?? code;
 }
 
+function paymentLabel(
+  payment: "cash" | "qr" | "gcash" | "charge" | null,
+  payLater: boolean,
+): string {
+  if (payLater) return "Pay Later (charge)";
+  switch (payment) {
+    case "cash":
+      return "Cash";
+    case "qr":
+      return "QR.PH";
+    case "gcash":
+      return "GCash";
+    case "charge":
+      return "Charge";
+    default:
+      return "Unpaid — pending";
+  }
+}
+
 export default function PosScreen() {
-  const { hasModule } = useAuth();
+  const { hasModule, user } = useAuth();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const isPortrait = screenHeight > screenWidth;
+  const cartWidthPct = isPortrait ? "35%" : "30%";
+  const GRID_COLS = isPortrait ? 3 : 4;
+  const cellWidthPct = `${100 / GRID_COLS}%` as `${number}%`;
   const [products, setProducts] = useState<WaterProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -56,6 +83,7 @@ export default function PosScreen() {
     "cash" | "qr" | "gcash" | "charge" | null
   >(null);
   const [payLater, setPayLater] = useState(false);
+  const [markClosed, setMarkClosed] = useState(false);
   const [tendered, setTendered] = useState("");
   const { txnDate, isBackdated } = useTransactionDate();
   const [qtyProduct, setQtyProduct] = useState<WaterProduct | null>(null);
@@ -73,8 +101,14 @@ export default function PosScreen() {
     lines: Array<{ product: WaterProduct; qty: number; unit: number }>;
     subtotal: number;
     itemCount: number;
+    txnDate: string | null;
   };
   const [completedTxn, setCompletedTxn] = useState<TxnSnapshot | null>(null);
+  const [printState, setPrintState] = useState<
+    "idle" | "printing" | "printed" | "failed"
+  >("idle");
+  const [printError, setPrintError] = useState<string | null>(null);
+  const [printerSetupOpen, setPrinterSetupOpen] = useState(false);
   const [deviceSettings, setDeviceSettings] = useState<Settings | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -116,7 +150,7 @@ export default function PosScreen() {
 
   useEffect(() => {
     let cancelled = false;
-    listCustomers()
+    listCustomers({ allBranches: true })
       .then((rows) => {
         if (!cancelled) setCustomers(rows);
       })
@@ -134,6 +168,7 @@ export default function PosScreen() {
   function openCheckout() {
     setPayment(null);
     setPayLater(false);
+    setMarkClosed(false);
     setTendered("");
     setSubmitError(null);
     setCheckoutOpen(true);
@@ -165,6 +200,10 @@ export default function PosScreen() {
       unit: unitPriceFor(l.product, mode, l.qty),
     }));
     try {
+      const canMarkClosed =
+        canBackdate &&
+        isBackdated &&
+        (mode === "pickup" || mode === "delivery");
       const created = await createTransaction({
         stncode: deviceSettings?.branch_id ?? null,
         cuscode: customer?.cus_code ?? null,
@@ -172,13 +211,14 @@ export default function PosScreen() {
         payoption: payLater ? null : payment ? PAY_MAP[payment] : null,
         paylater: payLater,
         date: canBackdate && isBackdated ? txnDate : null,
+        closed: canMarkClosed && markClosed,
         lines: snapshotLines.map((l) => ({
           wr_code: l.product.wr_code,
           qty: l.qty,
           uprice: l.unit,
         })),
       });
-      setCompletedTxn({
+      const snapshot: TxnSnapshot = {
         ref: created.wth_docno,
         at: new Date(),
         customer,
@@ -194,13 +234,50 @@ export default function PosScreen() {
         lines: snapshotLines,
         subtotal: totals.subtotal,
         itemCount: totals.itemCount,
-      });
+        txnDate: canBackdate && isBackdated ? txnDate : null,
+      };
+      setCompletedTxn(snapshot);
+      void printSnapshot(snapshot);
     } catch (err) {
       setSubmitError(
         err instanceof ApiError ? err.message : "Could not save transaction.",
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  // The sale is already saved; a print failure only shows a warning with a
+  // retry, it never blocks the checkout.
+  async function printSnapshot(snap: TxnSnapshot) {
+    setPrintState("printing");
+    setPrintError(null);
+    try {
+      await printReceipt({
+        docno: snap.ref,
+        printedAt: snap.at,
+        txnDate: snap.txnDate,
+        branchName: deviceSettings?.branch_name ?? null,
+        cashier: user ? `${user.first_name} ${user.last_name}`.trim() : null,
+        customerName: snap.customer?.cus_name ?? null,
+        customerCode: snap.customer?.cus_code ?? null,
+        mode: snap.mode,
+        paymentLabel: paymentLabel(snap.payment, snap.payLater),
+        payLater: snap.payLater,
+        lines: snap.lines.map((l) => ({
+          desc: l.product.wr_desc,
+          qty: l.qty,
+          unit: l.unit,
+        })),
+        total: snap.subtotal,
+        tendered:
+          !snap.payLater && snap.payment === "cash" ? snap.tendered : null,
+        change: !snap.payLater && snap.payment === "cash" ? snap.change : null,
+      });
+      setPrintState("printed");
+    } catch (err) {
+      setPrintState("failed");
+      setPrintError(err instanceof Error ? err.message : "Print failed.");
     }
   }
 
@@ -305,6 +382,16 @@ export default function PosScreen() {
     [sections, filter],
   );
 
+  const gridSections = useMemo(() => {
+    return visibleSections.map((s) => {
+      const rows: WaterProduct[][] = [];
+      for (let i = 0; i < s.data.length; i += GRID_COLS) {
+        rows.push(s.data.slice(i, i + GRID_COLS));
+      }
+      return { title: s.title, data: rows };
+    });
+  }, [visibleSections, GRID_COLS]);
+
   const totals = useMemo(() => {
     let subtotal = 0;
     let itemCount = 0;
@@ -391,10 +478,13 @@ export default function PosScreen() {
         </ScrollView>
 
         <SectionList
-          sections={visibleSections}
-          keyExtractor={(p, i) => `${p.wr_refno}-${p.wr_code ?? i}`}
+          sections={gridSections}
+          keyExtractor={(row, i) =>
+            row.map((p) => `${p.wr_refno}-${p.wr_code}`).join("|") || `row-${i}`
+          }
           stickySectionHeadersEnabled
           style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 12 }}
           renderSectionHeader={({ section }) => (
             <View className="border-b border-slate-200 bg-slate-100 px-3 py-1.5">
               <Text className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
@@ -406,24 +496,13 @@ export default function PosScreen() {
             <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
           }
           ListHeaderComponent={
-            <>
-              {error ? (
-                <View className="m-3 rounded-xl border border-red-200 bg-red-50 p-3">
-                  <Text className="text-sm text-red-700">{error}</Text>
-                </View>
-              ) : null}
-              <View className="flex-row border-b border-slate-200 bg-slate-50 px-3 py-2">
-                <Text className="flex-1 text-[10px] font-semibold uppercase text-slate-500">
-                  Item
-                </Text>
-                <Text className="w-20 text-right text-[10px] font-semibold uppercase text-slate-500">
-                  Price
-                </Text>
-                <Text className="w-12 text-right text-[10px] font-semibold uppercase text-slate-500">
-                  Qty
-                </Text>
+            error ? (
+              <View className="m-3 rounded-xl border border-red-200 bg-red-50 p-3">
+                <Text className="text-sm text-red-700">{error}</Text>
               </View>
-            </>
+            ) : (
+              <View />
+            )
           }
           ListEmptyComponent={
             <View className="mt-16 items-center">
@@ -433,73 +512,96 @@ export default function PosScreen() {
               </Text>
             </View>
           }
-          ItemSeparatorComponent={() => <View className="h-px bg-slate-100" />}
-          renderItem={({ item }) => {
-            const unavailable =
-              mode === "delivery" && item.wr_del_uprice === null;
-            const unit = Number(unitPriceFor(item, mode, 1));
-            const volUnit =
-              mode === "walkin"
-                ? item.wr_vol_pup_uprice
-                : item.wr_vol_del_uprice;
-            const inCart = cart[cartKey(item)]?.qty ?? 0;
-            return (
-              <Pressable
-                onPress={() => !unavailable && openQtyDialog(item)}
-                disabled={unavailable}
-                className={`flex-row items-center px-3 py-3 ${
-                  unavailable
-                    ? "opacity-50"
-                    : inCart > 0
-                      ? "bg-brand-50"
-                      : "active:bg-slate-50"
-                }`}
-              >
-                <View className="flex-1 pr-2">
-                  <Text
-                    className="text-sm font-semibold text-slate-900"
-                    numberOfLines={1}
+          renderItem={({ item: row }) => (
+            <View className="flex-row px-1 py-1">
+              {row.map((item) => {
+                const unavailable =
+                  mode === "delivery" && item.wr_del_uprice === null;
+                const unit = Number(unitPriceFor(item, mode, 1));
+                const volUnit =
+                  mode === "walkin"
+                    ? item.wr_vol_pup_uprice
+                    : item.wr_vol_del_uprice;
+                const inCart = cart[cartKey(item)]?.qty ?? 0;
+                return (
+                  <View
+                    key={`${item.wr_refno}-${item.wr_code}`}
+                    style={{ width: cellWidthPct }}
+                    className="px-1"
                   >
-                    {item.wr_desc}
-                  </Text>
-                  <Text
-                    className="text-[10px] text-slate-500"
-                    numberOfLines={1}
-                  >
-                    {item.wr_code}
-                    {unavailable
-                      ? " · not for delivery"
-                      : item.wr_vol_minqty && volUnit !== null
-                        ? ` · ${formatPeso(Number(volUnit))} ea at ${item.wr_vol_minqty}+`
-                        : ""}
-                  </Text>
-                </View>
-                <Text className="w-20 text-right text-sm font-bold text-brand-700">
-                  {unavailable ? "—" : formatPeso(unit)}
-                </Text>
-                <View className="w-12 items-end">
-                  {inCart > 0 ? (
-                    <View className="rounded-full bg-brand-600 px-2 py-0.5">
-                      <Text className="text-[10px] font-semibold text-white">
-                        × {inCart}
-                      </Text>
-                    </View>
-                  ) : (
-                    <Ionicons
-                      name="add-circle-outline"
-                      size={20}
-                      color="#94a3b8"
-                    />
-                  )}
-                </View>
-              </Pressable>
-            );
-          }}
+                    <Pressable
+                      onPress={() => !unavailable && openQtyDialog(item)}
+                      disabled={unavailable}
+                      style={{ aspectRatio: 3 / 2 }}
+                      className={`justify-between rounded-xl border p-3 ${
+                        unavailable
+                          ? "border-slate-200 bg-white opacity-50"
+                          : inCart > 0
+                            ? "border-brand-300 bg-brand-50 active:bg-brand-100"
+                            : "border-slate-200 bg-white active:bg-slate-50"
+                      }`}
+                    >
+                      <View>
+                        <Text
+                          className="text-base font-semibold text-slate-900"
+                          numberOfLines={2}
+                        >
+                          {item.wr_desc}
+                        </Text>
+                        <Text
+                          className="mt-0.5 text-sm text-slate-500"
+                          numberOfLines={1}
+                        >
+                          {item.wr_code}
+                        </Text>
+                        {item.wr_vol_minqty &&
+                        volUnit !== null &&
+                        !unavailable ? (
+                          <Text
+                            className="text-xs text-slate-500"
+                            numberOfLines={1}
+                          >
+                            {formatPeso(Number(volUnit))} at{" "}
+                            {item.wr_vol_minqty}+
+                          </Text>
+                        ) : null}
+                      </View>
+                      <View className="flex-row items-center justify-between">
+                        <Text className="text-base font-bold text-brand-700">
+                          {unavailable ? "—" : formatPeso(unit)}
+                        </Text>
+                        {inCart > 0 ? (
+                          <View className="rounded-full bg-brand-600 px-2 py-0.5">
+                            <Text className="text-xs font-semibold text-white">
+                              × {inCart}
+                            </Text>
+                          </View>
+                        ) : (
+                          <Ionicons
+                            name="add-circle-outline"
+                            size={20}
+                            color="#94a3b8"
+                          />
+                        )}
+                      </View>
+                    </Pressable>
+                  </View>
+                );
+              })}
+              {Array.from({ length: GRID_COLS - row.length }).map((_, i) => (
+                <View
+                  key={`pad-${i}`}
+                  style={{ width: cellWidthPct }}
+                  className="px-1"
+                />
+              ))}
+            </View>
+          )}
         />
       </View>
 
       {/* Right: orders panel */}
-      <View className="w-80 bg-white">
+      <View style={{ width: cartWidthPct }} className="bg-white">
         <View className="border-b border-slate-200 px-4 py-3">
           <Text className="text-xs font-semibold uppercase text-slate-500">
             Customer
@@ -615,9 +717,21 @@ export default function PosScreen() {
         </View>
 
         <View className="border-b border-slate-200 px-4 py-3">
-          <Text className="text-xs font-semibold uppercase text-slate-500">
-            Order
-          </Text>
+          <View className="flex-row items-center justify-between">
+            <Text className="text-xs font-semibold uppercase text-slate-500">
+              Order
+            </Text>
+            <Pressable
+              onPress={() => setPrinterSetupOpen(true)}
+              hitSlop={8}
+              className="flex-row items-center"
+            >
+              <Ionicons name="print-outline" size={14} color="#475569" />
+              <Text className="ml-1 text-[11px] font-semibold text-slate-600">
+                Printer
+              </Text>
+            </Pressable>
+          </View>
           <View className="mt-2 flex-row rounded-xl bg-slate-100 p-1">
             {(
               [
@@ -691,21 +805,21 @@ export default function PosScreen() {
                       className="flex-1 p-3 active:bg-brand-50"
                     >
                       <Text
-                        className="text-sm font-semibold text-slate-900"
+                        className="text-base font-semibold text-slate-900"
                         numberOfLines={2}
                       >
                         {line.product.wr_desc}
                       </Text>
-                      <Text className="mt-0.5 text-[10px] text-slate-500">
+                      <Text className="mt-0.5 text-xs text-slate-500">
                         {formatPeso(unit)} ea{volActive ? " · vol" : ""}
                       </Text>
                       <View className="mt-2 flex-row items-center justify-between">
-                        <View className="rounded-full bg-brand-600 px-2.5 py-0.5">
-                          <Text className="text-xs font-semibold text-white">
+                        <View className="rounded-full bg-brand-600 px-2.5 py-1">
+                          <Text className="text-sm font-semibold text-white">
                             × {line.qty}
                           </Text>
                         </View>
-                        <Text className="text-sm font-bold text-slate-900">
+                        <Text className="text-base font-bold text-slate-900">
                           {formatPeso(lineTotal)}
                         </Text>
                       </View>
@@ -720,7 +834,7 @@ export default function PosScreen() {
                       hitSlop={4}
                       className="w-9 items-center justify-center rounded-r-xl border-l border-slate-100 active:bg-red-50"
                     >
-                      <Ionicons name="close" size={14} color="#475569" />
+                      <Ionicons name="close" size={16} color="#475569" />
                     </Pressable>
                   </View>
                 );
@@ -750,6 +864,15 @@ export default function PosScreen() {
         )}
       </View>
 
+      <PrinterSetupModal
+        visible={printerSetupOpen}
+        onClose={() => {
+          setPrinterSetupOpen(false);
+          // Return to the receipt so it can be reprinted after setup.
+          if (completedTxn) setCheckoutOpen(true);
+        }}
+      />
+
       <CustomerFormModal
         visible={custFormOpen}
         customer={null}
@@ -762,8 +885,6 @@ export default function PosScreen() {
           setCustFormOpen(false);
         }}
       />
-
-
 
       <Modal
         visible={checkoutOpen}
@@ -832,63 +953,91 @@ export default function PosScreen() {
                   </View>
                 ) : null}
 
-                <Pressable
-                  onPress={() => {
-                    setPayLater((v) => {
-                      const next = !v;
-                      if (next) setPayment(null);
-                      return next;
-                    });
-                  }}
-                  className={`mt-4 flex-row items-center justify-between rounded-xl border px-3 py-2.5 ${
-                    payLater
-                      ? "border-amber-300 bg-amber-50"
-                      : "border-slate-200 bg-white active:bg-slate-50"
-                  }`}
-                >
-                  <View className="flex-1 pr-3">
-                    <Text
-                      className={`text-sm font-semibold ${
-                        payLater ? "text-amber-800" : "text-slate-800"
+                <View className="mt-4 gap-2">
+                  <View className="flex-row gap-2">
+                    <Pressable
+                      onPress={() => {
+                        setPayLater((v) => {
+                          const next = !v;
+                          if (next) setPayment(null);
+                          return next;
+                        });
+                      }}
+                      className={`flex-1 flex-row items-center justify-between rounded-xl border px-3 py-2 ${
+                        payLater
+                          ? "border-amber-300 bg-amber-50"
+                          : "border-slate-200 bg-white active:bg-slate-50"
                       }`}
                     >
-                      Pay Later
-                    </Text>
-                    <Text
-                      className={`text-[11px] ${
-                        payLater ? "text-amber-700" : "text-slate-500"
-                      }`}
-                    >
-                      Charge the full amount to the customer's account.
-                    </Text>
-                  </View>
-                  <View
-                    className={`h-6 w-11 justify-center rounded-full px-0.5 ${
-                      payLater ? "bg-amber-500" : "bg-slate-300"
-                    }`}
-                  >
-                    <View
-                      className={`h-5 w-5 rounded-full bg-white ${
-                        payLater ? "self-end" : "self-start"
-                      }`}
-                    />
-                  </View>
-                </Pressable>
-
-                {isBackdated ? (
-                  <View className="mt-2 flex-row items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5">
-                    <Ionicons name="warning-outline" size={16} color="#b45309" />
-                    <View className="flex-1">
-                      <Text className="text-sm font-semibold text-amber-800">
-                        Back-dated to {formatDate(txnDate)}
+                      <Text
+                        className={`text-sm font-semibold ${
+                          payLater ? "text-amber-800" : "text-slate-800"
+                        }`}
+                        numberOfLines={1}
+                      >
+                        Pay Later
                       </Text>
-                      <Text className="text-[11px] text-amber-700">
-                        This sale will be recorded on a past date. Tap the
-                        date in the top-right header to change it.
+                      <View
+                        className={`h-6 w-11 justify-center rounded-full px-0.5 ${
+                          payLater ? "bg-amber-500" : "bg-slate-300"
+                        }`}
+                      >
+                        <View
+                          className={`h-5 w-5 rounded-full bg-white ${
+                            payLater ? "self-end" : "self-start"
+                          }`}
+                        />
+                      </View>
+                    </Pressable>
+
+                    {canBackdate &&
+                    isBackdated &&
+                    (mode === "pickup" || mode === "delivery") ? (
+                      <Pressable
+                        onPress={() => setMarkClosed((v) => !v)}
+                        className={`flex-1 flex-row items-center justify-between rounded-xl border px-3 py-2 ${
+                          markClosed
+                            ? "border-emerald-300 bg-emerald-50"
+                            : "border-slate-200 bg-white active:bg-slate-50"
+                        }`}
+                      >
+                        <Text
+                          className={`text-sm font-semibold ${
+                            markClosed ? "text-emerald-800" : "text-slate-800"
+                          }`}
+                          numberOfLines={1}
+                        >
+                          Already{" "}
+                          {mode === "pickup" ? "picked up" : "delivered"}
+                        </Text>
+                        <View
+                          className={`h-6 w-11 justify-center rounded-full px-0.5 ${
+                            markClosed ? "bg-emerald-500" : "bg-slate-300"
+                          }`}
+                        >
+                          <View
+                            className={`h-5 w-5 rounded-full bg-white ${
+                              markClosed ? "self-end" : "self-start"
+                            }`}
+                          />
+                        </View>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  {isBackdated ? (
+                    <View className="w-full flex-row items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+                      <Ionicons
+                        name="calendar-outline"
+                        size={14}
+                        color="#b45309"
+                      />
+                      <Text className="flex-1 text-sm font-semibold text-amber-800">
+                        Back-dated · {formatDate(txnDate)}
                       </Text>
                     </View>
-                  </View>
-                ) : null}
+                  ) : null}
+                </View>
 
                 {!payLater ? (
                   <Text className="mb-1 mt-4 text-sm font-medium text-slate-700">
@@ -1225,17 +1374,7 @@ export default function PosScreen() {
                   <View className="mt-1 flex-row justify-between">
                     <Text className="text-[11px] text-slate-500">Payment</Text>
                     <Text className="text-[11px] font-semibold text-slate-800">
-                      {completedTxn.payLater
-                        ? "Pay Later (charge)"
-                        : completedTxn.payment === "cash"
-                          ? "Cash"
-                          : completedTxn.payment === "qr"
-                            ? "QR.PH"
-                            : completedTxn.payment === "gcash"
-                              ? "GCash"
-                              : completedTxn.payment === "charge"
-                                ? "Charge"
-                                : "Unpaid — pending"}
+                      {paymentLabel(completedTxn.payment, completedTxn.payLater)}
                     </Text>
                   </View>
                   {completedTxn.payLater ? (
@@ -1270,6 +1409,66 @@ export default function PosScreen() {
                   ) : null}
                 </View>
 
+                <View
+                  className={`mt-3 flex-row items-center rounded-xl border px-3 py-2 ${
+                    printState === "failed"
+                      ? "border-red-200 bg-red-50"
+                      : "border-slate-200 bg-white"
+                  }`}
+                >
+                  {printState === "printing" ? (
+                    <ActivityIndicator size="small" color="#475569" />
+                  ) : (
+                    <Ionicons
+                      name={
+                        printState === "failed"
+                          ? "alert-circle-outline"
+                          : "print-outline"
+                      }
+                      size={18}
+                      color={printState === "failed" ? "#dc2626" : "#475569"}
+                    />
+                  )}
+                  <Text
+                    className={`ml-2 flex-1 text-xs ${
+                      printState === "failed" ? "text-red-700" : "text-slate-600"
+                    }`}
+                    numberOfLines={2}
+                  >
+                    {printState === "printing"
+                      ? "Printing receipt…"
+                      : printState === "printed"
+                        ? "Receipt printed"
+                        : printState === "failed"
+                          ? `Receipt not printed: ${printError ?? "unknown error"}`
+                          : "Receipt"}
+                  </Text>
+                  {printState === "failed" ? (
+                    <Pressable
+                      onPress={() => {
+                        setCheckoutOpen(false);
+                        setPrinterSetupOpen(true);
+                      }}
+                      className="ml-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 active:bg-slate-50"
+                    >
+                      <Text className="text-xs font-semibold text-slate-700">
+                        Set up
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    disabled={printState === "printing"}
+                    onPress={() => {
+                      void printSnapshot(completedTxn);
+                    }}
+                    className="ml-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 active:bg-slate-50"
+                  >
+                    <Text className="text-xs font-semibold text-slate-700">
+                      {printState === "failed" ? "Retry" : "Reprint"}
+                    </Text>
+                  </Pressable>
+                </View>
+
                 <Pressable
                   onPress={() => {
                     setCompletedTxn(null);
@@ -1287,7 +1486,6 @@ export default function PosScreen() {
             ) : null}
           </View>
         </View>
-
       </Modal>
 
       <Modal

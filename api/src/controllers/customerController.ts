@@ -36,10 +36,14 @@ export const listCustomersHandler = async (req: Request, res: Response): Promise
     return;
   }
 
-  const branchFilter =
-    req.user.role === 'owner' ? null : req.user.contract?.branch_id ?? null;
+  const allBranches = req.query.all === '1' || req.query.all === 'true';
 
-  if (req.user.role !== 'owner' && !branchFilter) {
+  const branchFilter =
+    allBranches || req.user.role === 'owner'
+      ? null
+      : req.user.contract?.branch_id ?? null;
+
+  if (!allBranches && req.user.role !== 'owner' && !branchFilter) {
     res.json({ customers: [] });
     return;
   }

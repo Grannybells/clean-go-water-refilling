@@ -38,7 +38,7 @@ export default function CustomersScreen() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      setCustomers(await listCustomers());
+      setCustomers(await listCustomers({ allBranches: true }));
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Could not load customers.",

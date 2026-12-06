@@ -22,10 +22,13 @@ export async function listCustomerTypes(): Promise<CustomerType[]> {
   return types;
 }
 
-export async function listCustomers(): Promise<Customer[]> {
-  const { customers } = await api.get<{ customers: Customer[] }>(
-    "/api/customers",
-  );
+export async function listCustomers(options?: {
+  allBranches?: boolean;
+}): Promise<Customer[]> {
+  const path = options?.allBranches
+    ? "/api/customers?all=1"
+    : "/api/customers";
+  const { customers } = await api.get<{ customers: Customer[] }>(path);
   return customers;
 }
 

@@ -89,16 +89,52 @@ export default function SalesScreen() {
   }
 
   const totals = useMemo(() => {
-    let count = 0;
-    let amount = 0;
+    let cashCount = 0;
+    let cashAmount = 0;
+    let onlineCount = 0;
+    let onlineAmount = 0;
     let balance = 0;
+    let balanceCount = 0;
+    let pendingDelCount = 0;
+    let pendingDelAmount = 0;
+    let totalSales = 0;
+    let totalCount = 0;
     for (const r of rows) {
       if (filter !== "ALL" && r.wth_type !== filter) continue;
-      count += 1;
-      amount += Number(r.wth_totalamt) || 0;
-      balance += Number(r.wth_balanceamt) || 0;
+      const total = Number(r.wth_totalamt) || 0;
+      const bal = Number(r.wth_balanceamt) || 0;
+      totalSales += total;
+      totalCount += 1;
+      balance += bal;
+      if (bal > 0) balanceCount += 1;
+      if (r.wth_payoption === "CS") {
+        cashCount += 1;
+        cashAmount += total;
+      } else if (r.wth_payoption && r.wth_payoption !== "CS") {
+        onlineCount += 1;
+        onlineAmount += total;
+      }
+      if (
+        r.wth_type === "DL" &&
+        r.wth_status === "P" &&
+        bal === 0
+      ) {
+        pendingDelCount += 1;
+        pendingDelAmount += total;
+      }
     }
-    return { count, amount, balance };
+    return {
+      count: cashCount,
+      amount: cashAmount,
+      onlineCount,
+      onlineAmount,
+      balance,
+      balanceCount,
+      pendingDelCount,
+      pendingDelAmount,
+      totalSales,
+      totalCount,
+    };
   }, [rows, filter]);
 
   const dashboard = useMemo(() => {
@@ -214,7 +250,10 @@ export default function SalesScreen() {
               return (
                 <Pressable
                   key={k}
-                  onPress={() => setFilter(k)}
+                  onPress={() => {
+                    setFilter(k);
+                    setChartSeries(k);
+                  }}
                   className={`rounded-full px-3 py-1.5 ${
                     active
                       ? "bg-brand-600"
@@ -307,7 +346,7 @@ export default function SalesScreen() {
               <View className="flex-row flex-wrap gap-2">
                 <View className="min-w-[48%] flex-1 rounded-xl border border-slate-200 bg-white p-3">
                   <Text className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    Total sales
+                    Cash sales
                   </Text>
                   <Text className="text-lg font-bold text-slate-900">
                     {formatPeso(totals.amount)}
@@ -316,15 +355,61 @@ export default function SalesScreen() {
                     {totals.count} transactions
                   </Text>
                 </View>
+                <View className="min-w-[48%] flex-1 rounded-xl border border-slate-200 bg-white p-3">
+                  <Text className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Online payments
+                  </Text>
+                  <Text className="text-lg font-bold text-slate-900">
+                    {formatPeso(totals.onlineAmount)}
+                  </Text>
+                  <Text className="text-[11px] text-slate-500">
+                    {totals.onlineCount} transactions
+                  </Text>
+                </View>
                 <View className="min-w-[48%] flex-1 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
                   <Text className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
-                    Total gross
+                    Total sales
                   </Text>
                   <Text className="text-lg font-bold text-emerald-700">
-                    {formatPeso(totals.amount - totals.balance)}
+                    {formatPeso(totals.totalSales)}
                   </Text>
                   <Text className="text-[11px] text-emerald-600">
                     Collected
+                  </Text>
+                </View>
+                <View
+                  className={`min-w-[48%] flex-1 rounded-xl border p-3 ${
+                    totals.pendingDelCount > 0
+                      ? "border-sky-200 bg-sky-50"
+                      : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <Text
+                    className={`text-[10px] font-semibold uppercase tracking-wide ${
+                      totals.pendingDelCount > 0
+                        ? "text-sky-700"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    Pending del
+                  </Text>
+                  <Text
+                    className={`text-lg font-bold ${
+                      totals.pendingDelCount > 0
+                        ? "text-sky-700"
+                        : "text-slate-400"
+                    }`}
+                  >
+                    {formatPeso(totals.pendingDelAmount)}
+                  </Text>
+                  <Text
+                    className={`text-[11px] ${
+                      totals.pendingDelCount > 0
+                        ? "text-sky-600"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    {totals.pendingDelCount} transactions
                   </Text>
                 </View>
                 <View
@@ -339,7 +424,7 @@ export default function SalesScreen() {
                       totals.balance > 0 ? "text-rose-700" : "text-slate-500"
                     }`}
                   >
-                    Total balance
+                    Accounts receivable
                   </Text>
                   <Text
                     className={`text-lg font-bold ${
@@ -353,7 +438,7 @@ export default function SalesScreen() {
                       totals.balance > 0 ? "text-rose-600" : "text-slate-500"
                     }`}
                   >
-                    Outstanding
+                    {totals.balanceCount} transactions
                   </Text>
                 </View>
                 <View className="min-w-[48%] flex-1 rounded-xl border border-slate-200 bg-white p-3">
@@ -443,10 +528,18 @@ export default function SalesScreen() {
                             : chartSeries === "PU"
                               ? "#d97706"
                               : "#0284c7",
-                      data: dashboard.days.map((d) => ({
-                        label: d.day.slice(5),
-                        value: d[chartSeries],
-                      })),
+                      data: dashboard.days.map((d) => {
+                        const [y, m, dd] = d.day.split("-").map(Number);
+                        const weekday = new Date(
+                          y,
+                          m - 1,
+                          dd,
+                        ).toLocaleDateString(undefined, { weekday: "short" });
+                        return {
+                          label: `${weekday}-${String(dd).padStart(2, "0")}`,
+                          value: d[chartSeries],
+                        };
+                      }),
                     },
                   ]}
                 />

@@ -9,6 +9,20 @@ const DEV_API_URL = Platform.select({
 export const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ?? DEV_API_URL;
 
+// Local print service (print-bridge/) on the PC the receipt printer is
+// plugged into. Android emulator reaches the host PC through 10.0.2.2.
+const DEV_PRINT_URL = Platform.select({
+  android: 'http://10.0.2.2:17777',
+  default: 'http://localhost:17777',
+});
+
+export const PRINT_BRIDGE_URL =
+  process.env.EXPO_PUBLIC_PRINT_URL ?? DEV_PRINT_URL;
+
+// Characters per line: 32 for 58mm paper, 48 for 80mm paper.
+export const RECEIPT_WIDTH =
+  Number(process.env.EXPO_PUBLIC_RECEIPT_WIDTH) || 48;
+
 export const STORAGE_KEYS = {
   authToken: 'auth.token',
   authUser: 'auth.user',

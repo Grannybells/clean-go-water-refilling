@@ -19,6 +19,7 @@ export interface CreatePosTxnInput {
   lines: PosTxnLineInput[];
   paylater: boolean;
   date: string | null;
+  closed: boolean;
 }
 
 export interface CreatedPosTxn {
@@ -61,7 +62,7 @@ export const createPosTransaction = async (
     await conn.beginTransaction();
 
     const docno = await nextDocNo(currentYYMM());
-    const status = input.type === 'WI' ? 'C' : 'P';
+    const status = input.type === 'WI' || input.closed ? 'C' : 'P';
     const balanceamt = input.paylater ? input.totalamt : 0;
     const balancestatus = input.paylater ? 'UP' : 'PD';
     const payoption = input.paylater ? null : input.payoption;

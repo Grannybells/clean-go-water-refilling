@@ -92,6 +92,8 @@ export default function TransactionScreen() {
     "CS" | "QR" | "GC" | "CH" | null
   >(null);
   const [editLines, setEditLines] = useState<EditLineRow[]>([]);
+  const [editDate, setEditDate] = useState<string | null>(null);
+  const [editDatePickerOpen, setEditDatePickerOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [productPickerOpen, setProductPickerOpen] = useState(false);
@@ -244,12 +246,7 @@ export default function TransactionScreen() {
 
   const pickerProducts = useMemo(() => {
     if (editType !== "DL") return products;
-    return products.filter(
-      (p) =>
-        p.wr_del_uprice !== null &&
-        p.wr_conttype !== "B" &&
-        p.wr_conttype !== "L",
-    );
+    return products.filter((p) => p.wr_del_uprice !== null);
   }, [products, editType]);
 
   const pickerSections = useMemo(() => {
@@ -303,6 +300,7 @@ export default function TransactionScreen() {
         label: d.wr_desc ?? d.wtd_itemcode,
       })),
     );
+    setEditDate(header.wth_date ? String(header.wth_date).slice(0, 10) : null);
     setEditError(null);
     setEditOpen(true);
     void ensureProductsLoaded();
@@ -313,13 +311,9 @@ export default function TransactionScreen() {
     setEditLines((prev) =>
       prev.map((l) => {
         const p = products.find((x) => x.wr_code === l.wr_code);
-        // Hidden under DL (bottle / pet bottle) — keep its last known price so
+        // Hidden under DL (no delivery price) — keep its last known price so
         // it comes back correctly when the user switches away from delivery.
-        if (
-          editType === "DL" &&
-          p &&
-          (p.wr_conttype === "B" || p.wr_conttype === "L")
-        ) {
+        if (editType === "DL" && p && p.wr_del_uprice === null) {
           return l;
         }
         const price = priceFor(l.wr_code, l.qty, editType);
@@ -366,7 +360,7 @@ export default function TransactionScreen() {
     editLines.forEach((l, idx) => {
       if (editType === "DL") {
         const p = products.find((x) => x.wr_code === l.wr_code);
-        if (p && (p.wr_conttype === "B" || p.wr_conttype === "L")) return;
+        if (p && p.wr_del_uprice === null) return;
       }
       result.push({ ...l, _idx: idx });
     });
@@ -401,9 +395,17 @@ export default function TransactionScreen() {
     setEditing(true);
     setEditError(null);
     try {
+      const originalDate = selected.header.wth_date
+        ? String(selected.header.wth_date).slice(0, 10)
+        : null;
+      const dateChanged =
+        canBackdate && editDate && editDate !== originalDate
+          ? editDate
+          : undefined;
       const updated = await editTransaction(selected.header.wth_docno, {
         type: editType,
         payoption: editPayoption,
+        ...(dateChanged ? { date: dateChanged } : {}),
         lines: visibleEditLines.map((l) => ({
           wr_code: l.wr_code,
           qty: l.qty,
@@ -499,16 +501,52 @@ export default function TransactionScreen() {
   );
 
   const totals = useMemo(() => {
-    let count = 0;
-    let amount = 0;
+    let cashCount = 0;
+    let cashAmount = 0;
+    let onlineCount = 0;
+    let onlineAmount = 0;
     let balance = 0;
+    let balanceCount = 0;
+    let pendingDelCount = 0;
+    let pendingDelAmount = 0;
+    let totalSales = 0;
+    let totalCount = 0;
     for (const r of rangedRows) {
       if (filter !== "ALL" && r.wth_type !== filter) continue;
-      count += 1;
-      amount += Number(r.wth_totalamt) || 0;
-      balance += Number(r.wth_balanceamt) || 0;
+      const total = Number(r.wth_totalamt) || 0;
+      const bal = Number(r.wth_balanceamt) || 0;
+      totalSales += total;
+      totalCount += 1;
+      balance += bal;
+      if (bal > 0) balanceCount += 1;
+      if (r.wth_payoption === "CS") {
+        cashCount += 1;
+        cashAmount += total;
+      } else if (r.wth_payoption && r.wth_payoption !== "CS") {
+        onlineCount += 1;
+        onlineAmount += total;
+      }
+      if (
+        r.wth_type === "DL" &&
+        r.wth_status === "P" &&
+        bal === 0
+      ) {
+        pendingDelCount += 1;
+        pendingDelAmount += total;
+      }
     }
-    return { count, amount, balance };
+    return {
+      count: cashCount,
+      amount: cashAmount,
+      onlineCount,
+      onlineAmount,
+      balance,
+      balanceCount,
+      pendingDelCount,
+      pendingDelAmount,
+      totalSales,
+      totalCount,
+    };
   }, [rangedRows, filter]);
 
   const visible = useMemo(
@@ -686,6 +724,63 @@ export default function TransactionScreen() {
         </View>
       </View>
 
+      <View className="flex-row border-b border-slate-200 bg-slate-100 px-3 py-2">
+        <Text
+          style={{ flex: COLS.doc }}
+          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Doc #
+        </Text>
+        <Text
+          style={{ flex: COLS.date }}
+          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Date
+        </Text>
+        <Text
+          style={{ flex: COLS.customer }}
+          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Customer
+        </Text>
+        <Text
+          style={{ flex: COLS.type }}
+          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Type
+        </Text>
+        <Text
+          style={{ flex: COLS.status }}
+          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Status
+        </Text>
+        <Text
+          style={{ flex: COLS.paid }}
+          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Paid
+        </Text>
+        <Text
+          style={{ flex: COLS.pay }}
+          className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Pay
+        </Text>
+        <Text
+          style={{ flex: COLS.amount }}
+          className="pr-2 text-right text-xs font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Amount
+        </Text>
+        <Text
+          style={{ flex: COLS.balance }}
+          className="text-right text-xs font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Balance
+        </Text>
+      </View>
+
       <FlatList
         data={visible}
         keyExtractor={(r) => r.wth_docno}
@@ -693,69 +788,13 @@ export default function TransactionScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
         }
         ListHeaderComponent={
-          <View>
-            {error ? (
-              <View className="m-3 rounded-xl border border-red-200 bg-red-50 p-3">
-                <Text className="text-sm text-red-700">{error}</Text>
-              </View>
-            ) : null}
-            <View className="flex-row border-b border-slate-200 bg-slate-100 px-3 py-2">
-              <Text
-                style={{ flex: COLS.doc }}
-                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-              >
-                Doc #
-              </Text>
-              <Text
-                style={{ flex: COLS.date }}
-                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-              >
-                Date
-              </Text>
-              <Text
-                style={{ flex: COLS.customer }}
-                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-              >
-                Customer
-              </Text>
-              <Text
-                style={{ flex: COLS.type }}
-                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-              >
-                Type
-              </Text>
-              <Text
-                style={{ flex: COLS.status }}
-                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-              >
-                Status
-              </Text>
-              <Text
-                style={{ flex: COLS.paid }}
-                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-              >
-                Paid
-              </Text>
-              <Text
-                style={{ flex: COLS.pay }}
-                className="pr-2 text-xs font-semibold uppercase tracking-wide text-slate-500"
-              >
-                Pay
-              </Text>
-              <Text
-                style={{ flex: COLS.amount }}
-                className="pr-2 text-right text-xs font-semibold uppercase tracking-wide text-slate-500"
-              >
-                Amount
-              </Text>
-              <Text
-                style={{ flex: COLS.balance }}
-                className="text-right text-xs font-semibold uppercase tracking-wide text-slate-500"
-              >
-                Balance
-              </Text>
+          error ? (
+            <View className="m-3 rounded-xl border border-red-200 bg-red-50 p-3">
+              <Text className="text-sm text-red-700">{error}</Text>
             </View>
-          </View>
+          ) : (
+            <View />
+          )
         }
         ListEmptyComponent={
           <View className="mt-16 items-center">
@@ -851,36 +890,60 @@ export default function TransactionScreen() {
       />
 
       <View className="border-t border-slate-200 bg-white px-4 py-3">
-        <View className="flex-row items-baseline justify-between">
+        <View className="flex-row items-baseline justify-end gap-3">
           <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Total sales ({totals.count})
+            Cash sales ({totals.count})
           </Text>
-          <Text className="text-lg font-bold text-slate-900">
+          <Text className="w-40 text-right text-lg font-bold text-slate-900">
             {formatPeso(totals.amount)}
           </Text>
         </View>
-        <View className="mt-1 flex-row items-baseline justify-between">
+        <View className="mt-1 flex-row items-baseline justify-end gap-3">
+          <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">
+            Online payments ({totals.onlineCount})
+          </Text>
+          <Text className="w-40 text-right text-lg font-bold text-slate-900">
+            {formatPeso(totals.onlineAmount)}
+          </Text>
+        </View>
+        <View className="mt-1 flex-row items-baseline justify-end gap-3">
+          <Text
+            className={`text-sm font-semibold uppercase tracking-wide ${
+              totals.pendingDelCount > 0 ? "text-sky-700" : "text-slate-500"
+            }`}
+          >
+            Pending del ({totals.pendingDelCount})
+          </Text>
+          <Text
+            className={`w-40 text-right text-lg font-bold ${
+              totals.pendingDelCount > 0 ? "text-sky-700" : "text-slate-400"
+            }`}
+          >
+            {formatPeso(totals.pendingDelAmount)}
+          </Text>
+        </View>
+        <View className="mt-1 flex-row items-baseline justify-end gap-3">
           <Text
             className={`text-sm font-semibold uppercase tracking-wide ${
               totals.balance > 0 ? "text-rose-600" : "text-slate-500"
             }`}
           >
-            Total balance
+            Accounts receivable ({totals.balanceCount})
           </Text>
           <Text
-            className={`text-lg font-bold ${
+            className={`w-40 text-right text-lg font-bold ${
               totals.balance > 0 ? "text-rose-600" : "text-slate-400"
             }`}
           >
             {formatPeso(totals.balance)}
           </Text>
         </View>
-        <View className="mt-1 flex-row items-baseline justify-between">
+        <View className="mt-1 flex-row items-baseline justify-end gap-3">
           <Text className="text-sm font-semibold uppercase tracking-wide text-emerald-600">
-            Total gross
+            Total sales ({totals.totalCount})
           </Text>
-          <Text className="text-lg font-bold text-emerald-600">
-            {formatPeso(totals.amount - totals.balance)}
+          <Text className="w-40 text-right text-lg font-bold text-emerald-600">
+            {formatPeso(totals.totalSales)}
           </Text>
         </View>
       </View>
@@ -1660,7 +1723,38 @@ export default function TransactionScreen() {
             </View>
 
             <ScrollView style={{ maxHeight: 460 }} className="mt-4">
-              <Text className="mb-1 text-sm font-medium text-slate-700">
+              {canBackdate ? (
+                <>
+                  <Text className="mb-1 text-sm font-medium text-slate-700">
+                    Transaction date
+                  </Text>
+                  <Pressable
+                    onPress={() => setEditDatePickerOpen(true)}
+                    disabled={editing}
+                    className="flex-row items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 active:bg-slate-100"
+                  >
+                    <Ionicons
+                      name="calendar-outline"
+                      size={16}
+                      color="#1858b8"
+                    />
+                    <Text className="flex-1 text-sm font-semibold text-slate-800">
+                      {editDate ? formatDate(editDate) : "Select date"}
+                    </Text>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color="#94a3b8"
+                    />
+                  </Pressable>
+                </>
+              ) : null}
+
+              <Text
+                className={`mb-1 text-sm font-medium text-slate-700 ${
+                  canBackdate ? "mt-4" : ""
+                }`}
+              >
                 Type
               </Text>
               <View className="flex-row rounded-xl bg-slate-100 p-1">
@@ -1775,43 +1869,66 @@ export default function TransactionScreen() {
                         />
                       </Pressable>
                     </View>
-                    <View className="mt-2 flex-row gap-2">
-                      <View className="flex-1">
-                        <Text className="text-[10px] font-semibold uppercase text-slate-500">
-                          Qty
-                        </Text>
-                        <TextInput
-                          value={String(l.qty)}
-                          onChangeText={(t) =>
-                            updateEditLine(l._idx, {
-                              qty: Math.max(
-                                0,
-                                Math.floor(
-                                  Number(t.replace(/[^0-9]/g, "")) || 0,
-                                ),
-                              ),
-                            })
-                          }
-                          keyboardType="number-pad"
-                          editable={!editing}
-                          className="mt-0.5 rounded-lg bg-white px-2 py-1.5 text-sm text-slate-900"
-                        />
-                      </View>
+                    <View className="mt-2 flex-row items-end gap-2">
                       <View className="flex-1">
                         <Text className="text-[10px] font-semibold uppercase text-slate-500">
                           Unit price
                         </Text>
-                        <Text className="mt-2 text-sm text-slate-700">
-                          {formatPeso(l.uprice)}
+                        <View className="mt-0.5 h-8 justify-center">
+                          <Text className="text-sm text-slate-700">
+                            {formatPeso(l.uprice)}
+                          </Text>
+                        </View>
+                      </View>
+                      <View className="flex-1">
+                        <Text className="text-[10px] font-semibold uppercase text-slate-500">
+                          Qty
                         </Text>
+                        <View className="mt-0.5 flex-row items-center gap-1">
+                          <Pressable
+                            onPress={() =>
+                              updateEditLine(l._idx, {
+                                qty: Math.max(1, l.qty - 1),
+                              })
+                            }
+                            disabled={editing || l.qty <= 1}
+                            className={`h-8 w-8 items-center justify-center rounded-lg border border-slate-200 ${
+                              editing || l.qty <= 1
+                                ? "bg-slate-100 opacity-50"
+                                : "bg-white active:bg-slate-50"
+                            }`}
+                          >
+                            <Ionicons name="remove" size={14} color="#334155" />
+                          </Pressable>
+                          <View className="h-8 flex-1 items-center justify-center rounded-lg bg-white">
+                            <Text className="text-sm font-semibold text-slate-900">
+                              {l.qty}
+                            </Text>
+                          </View>
+                          <Pressable
+                            onPress={() =>
+                              updateEditLine(l._idx, { qty: l.qty + 1 })
+                            }
+                            disabled={editing}
+                            className={`h-8 w-8 items-center justify-center rounded-lg border border-slate-200 ${
+                              editing
+                                ? "bg-slate-100 opacity-50"
+                                : "bg-white active:bg-slate-50"
+                            }`}
+                          >
+                            <Ionicons name="add" size={14} color="#334155" />
+                          </Pressable>
+                        </View>
                       </View>
                       <View className="flex-1">
                         <Text className="text-[10px] font-semibold uppercase text-slate-500">
                           Subtotal
                         </Text>
-                        <Text className="mt-2 text-sm font-semibold text-slate-900">
-                          {formatPeso(l.qty * l.uprice)}
-                        </Text>
+                        <View className="mt-0.5 h-8 justify-center">
+                          <Text className="text-sm font-semibold text-slate-900">
+                            {formatPeso(l.qty * l.uprice)}
+                          </Text>
+                        </View>
                       </View>
                     </View>
                   </View>
@@ -1928,6 +2045,19 @@ export default function TransactionScreen() {
           </View>
         </View>
       </Modal>
+
+      <DatePickerModal
+        visible={editDatePickerOpen}
+        mode="single"
+        value={editDate}
+        title="Transaction date"
+        maxDate={todayISODate()}
+        onClose={() => setEditDatePickerOpen(false)}
+        onSelect={(d) => {
+          setEditDate(d);
+          setEditDatePickerOpen(false);
+        }}
+      />
     </View>
   );
 }

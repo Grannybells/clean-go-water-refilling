@@ -17,6 +17,7 @@ export interface CreateTransactionInput {
   lines: PosTxnLineInput[];
   paylater?: boolean;
   date?: string | null;
+  closed?: boolean;
 }
 
 export interface CreatedTransaction {
