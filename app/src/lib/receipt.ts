@@ -185,3 +185,106 @@ export function buildReceipt(r: ReceiptData, width = RECEIPT_WIDTH): number[] {
   p.feedAndCut();
   return p.build();
 }
+
+export interface ShiftReportRow {
+  docno: string;
+  type: "WI" | "PU" | "DL";
+  status: string;
+  customer: string | null;
+  payment: string;
+  total: number;
+  balance: number;
+  balancePaid: boolean;
+}
+
+export interface ShiftReportData {
+  printedAt: Date;
+  dateLabel: string;
+  branchName?: string | null;
+  cashier?: string | null;
+  rows: ShiftReportRow[];
+  totals: {
+    cashSales: number;
+    onlinePayment: number;
+    pendingDelivery: number;
+    accountReceivable: number;
+    totalSales: number;
+    count: number;
+  };
+}
+
+const TYPE_CODE: Record<"WI" | "PU" | "DL", string> = {
+  WI: "WI",
+  PU: "PU",
+  DL: "DL",
+};
+
+export function buildShiftReport(
+  r: ShiftReportData,
+  width = RECEIPT_WIDTH,
+): number[] {
+  const p = new EscPos(width);
+
+  p.align("center").size("big").bold(true).line("SHIFT REPORT");
+  p.size("normal").bold(false).line("Clean & Go Water Refilling");
+  if (r.branchName) for (const l of wrap(ascii(r.branchName), width)) p.line(l);
+  p.line();
+
+  p.align("left").rule();
+  p.pair("Date", r.dateLabel);
+  p.pair("Printed", dateTime(r.printedAt));
+  if (r.cashier) p.pair("Cashier", r.cashier);
+  p.pair("Txns", String(r.totals.count));
+  p.rule();
+
+  if (r.rows.length === 0) {
+    p.align("center").line("No transactions today.");
+    p.align("left").rule();
+  } else {
+    const docW = Math.min(9, Math.max(7, Math.floor(width * 0.18)));
+    const typeW = 3;
+    const payW = 3;
+    const amtW = 10;
+    const custW = Math.max(6, width - docW - typeW - payW - amtW - 4);
+    p.bold(true).line(
+      "Doc#".padEnd(docW) +
+        " " +
+        "T".padEnd(typeW) +
+        " " +
+        "Customer".padEnd(custW) +
+        " " +
+        "P".padEnd(payW) +
+        " " +
+        "Amount".padStart(amtW),
+    );
+    p.bold(false).rule();
+    for (const row of r.rows) {
+      const doc = ascii(row.docno).slice(0, docW).padEnd(docW);
+      const type = TYPE_CODE[row.type].padEnd(typeW);
+      const cust = ascii(row.customer ?? "Walk-in").slice(0, custW).padEnd(custW);
+      const pay = ascii(row.payment).slice(0, payW).padEnd(payW);
+      const amt = money(row.total).padStart(amtW);
+      p.line(`${doc} ${type} ${cust} ${pay} ${amt}`);
+      if (!row.balancePaid && row.balance > 0) {
+        p.line(
+          "".padEnd(docW + 1 + typeW + 1) +
+            `Balance: ${money(row.balance)}`.padStart(custW + 1 + payW + 1 + amtW),
+        );
+      }
+    }
+    p.rule();
+  }
+
+  p.pair("Cash Sales", money(r.totals.cashSales));
+  p.pair("Online Payment", money(r.totals.onlinePayment));
+  p.pair("Pending Delivery", money(r.totals.pendingDelivery));
+  p.pair("Account Receivable", money(r.totals.accountReceivable));
+  p.rule();
+  p.bold(true).size("tall").pair("TOTAL SALES", `P ${money(r.totals.totalSales)}`);
+  p.size("normal").bold(false);
+  p.rule();
+
+  p.align("center").line("End of report").line();
+  p.feedAndCut();
+  return p.build();
+}

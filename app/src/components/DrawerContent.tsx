@@ -41,7 +41,7 @@ const MENU: MenuNode[] = [
     label: "Home",
     path: "/",
     icon: "home-outline",
-    module: "home.view",
+    module: null,
   },
   {
     kind: "leaf",
@@ -133,6 +133,28 @@ const MENU: MenuNode[] = [
         path: "/settings/roles",
         icon: "shield-outline",
         module: "settings.roles.view",
+      },
+    ],
+  },
+  {
+    kind: "branch",
+    label: "Setup",
+    key: "setup",
+    icon: "construct-outline",
+    children: [
+      {
+        kind: "leaf",
+        label: "Printer",
+        path: "/setup/printer",
+        icon: "print-outline",
+        module: null,
+      },
+      {
+        kind: "leaf",
+        label: "Keyboard",
+        path: "/setup/keyboard",
+        icon: "keypad-outline",
+        module: null,
       },
     ],
   },

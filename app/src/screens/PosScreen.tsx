@@ -14,6 +14,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 
+import CustomTextInput from "@/components/CustomKeyboard/CustomTextInput";
 import CustomerFormModal from "@/components/CustomerFormModal";
 import PrinterSetupModal from "@/components/PrinterSetupModal";
 import { useTransactionDate } from "@/context/TransactionDateContext";
@@ -644,7 +645,7 @@ export default function PosScreen() {
             <>
               <View className="mt-2 flex-row items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
                 <Ionicons name="search" size={16} color="#94a3b8" />
-                <TextInput
+                <CustomTextInput
                   value={custQuery}
                   onChangeText={setCustQuery}
                   placeholder="Search by name, code, or contact"
@@ -662,26 +663,9 @@ export default function PosScreen() {
               {custQuery.trim() !== "" ? (
                 <View className="mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white">
                   {custSuggestions.length === 0 ? (
-                    <View className="px-3 py-3">
-                      <Text className="text-xs text-slate-500">
-                        No matches.
-                      </Text>
-                      {canCreateCustomer ? (
-                        <Pressable
-                          onPress={() => setCustFormOpen(true)}
-                          className="mt-2 flex-row items-center justify-center rounded-lg bg-brand-600 px-3 py-2 active:bg-brand-700"
-                        >
-                          <Ionicons
-                            name="person-add"
-                            size={14}
-                            color="#ffffff"
-                          />
-                          <Text className="ml-2 text-xs font-semibold text-white">
-                            Add "{custQuery.trim()}"
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
+                    <Text className="px-3 pt-3 text-xs text-slate-500">
+                      No matches.
+                    </Text>
                   ) : (
                     custSuggestions.map((c, i) => (
                       <Pressable
@@ -710,6 +694,19 @@ export default function PosScreen() {
                       </Pressable>
                     ))
                   )}
+                  {canCreateCustomer && custSuggestions.length <= 1 ? (
+                    <Pressable
+                      onPress={() => setCustFormOpen(true)}
+                      className={`m-3 flex-row items-center justify-center rounded-lg bg-brand-600 px-3 py-2 active:bg-brand-700 ${
+                        custSuggestions.length === 0 ? "mt-2" : ""
+                      }`}
+                    >
+                      <Ionicons name="person-add" size={14} color="#ffffff" />
+                      <Text className="ml-2 text-xs font-semibold text-white">
+                        Add "{custQuery.trim()}"
+                      </Text>
+                    </Pressable>
+                  ) : null}
                 </View>
               ) : null}
             </>

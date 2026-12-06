@@ -18,11 +18,18 @@ type ModuleTile = {
   label: string;
   path: string;
   icon: IconName;
-  module: string;
+  module: string | null;
   description: string;
 };
 
 const MODULES: ModuleTile[] = [
+  {
+    label: "Home",
+    path: "/",
+    icon: "home-outline",
+    module: null,
+    description: "Dashboard",
+  },
   {
     label: "Customers",
     path: "/customer",
@@ -100,6 +107,13 @@ const MODULES: ModuleTile[] = [
     module: "settings.roles.view",
     description: "Manage user roles",
   },
+  {
+    label: "Printer",
+    path: "/setup/printer",
+    icon: "print-outline",
+    module: null,
+    description: "Receipt printer setup",
+  },
 ];
 
 const TILE_MIN_WIDTH = 180;
@@ -109,7 +123,7 @@ export default function DashboardScreen() {
   const { width } = useWindowDimensions();
 
   const accessible = useMemo(
-    () => MODULES.filter((m) => hasModule(m.module)),
+    () => MODULES.filter((m) => m.module === null || hasModule(m.module)),
     [hasModule],
   );
 

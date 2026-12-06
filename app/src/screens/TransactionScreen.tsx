@@ -24,6 +24,8 @@ import {
   todayISODate,
 } from "@/lib/dates";
 import { formatPeso, listWaterProducts, unitPriceFor } from "@/lib/products";
+import { printShiftReport } from "@/lib/printer";
+import type { ShiftReportRow } from "@/lib/receipt";
 import {
   closeTransaction,
   collectSalePayment,
@@ -63,6 +65,7 @@ export default function TransactionScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"ALL" | "WI" | "PU" | "DL">("ALL");
+  const [search, setSearch] = useState("");
   const [scopeMode, setScopeMode] = useState<"range" | "all">("range");
   const [from, setFrom] = useState<string>(todayISODate());
   const [to, setTo] = useState<string>(todayISODate());
@@ -97,6 +100,9 @@ export default function TransactionScreen() {
   const [editing, setEditing] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [productPickerOpen, setProductPickerOpen] = useState(false);
+  const [printingReport, setPrintingReport] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [products, setProducts] = useState<WaterProduct[]>([]);
   const [productsLoading, setProductsLoading] = useState(false);
 
@@ -500,61 +506,75 @@ export default function TransactionScreen() {
     [rows, inRange],
   );
 
+  const normalizedSearch = search.trim().toLowerCase();
+  const matchesSearch = useCallback(
+    (r: TxnHeader) => {
+      if (!normalizedSearch) return true;
+      const name = (r.customer_name ?? "").toLowerCase();
+      const code = (r.wth_cuscode ?? "").toLowerCase();
+      const doc = (r.wth_docno ?? "").toLowerCase();
+      return (
+        name.includes(normalizedSearch) ||
+        code.includes(normalizedSearch) ||
+        doc.includes(normalizedSearch)
+      );
+    },
+    [normalizedSearch],
+  );
+
   const totals = useMemo(() => {
-    let cashCount = 0;
-    let cashAmount = 0;
-    let onlineCount = 0;
-    let onlineAmount = 0;
-    let balance = 0;
-    let balanceCount = 0;
-    let pendingDelCount = 0;
-    let pendingDelAmount = 0;
-    let totalSales = 0;
-    let totalCount = 0;
+    let count = 0;
+    let cashSales = 0;
+    let onlinePayment = 0;
+    let pendingDelivery = 0;
+    let accountReceivable = 0;
     for (const r of rangedRows) {
       if (filter !== "ALL" && r.wth_type !== filter) continue;
-      const total = Number(r.wth_totalamt) || 0;
+      if (!matchesSearch(r)) continue;
+      count += 1;
+      const amt = Number(r.wth_totalamt) || 0;
       const bal = Number(r.wth_balanceamt) || 0;
-      totalSales += total;
-      totalCount += 1;
-      balance += bal;
-      if (bal > 0) balanceCount += 1;
-      if (r.wth_payoption === "CS") {
-        cashCount += 1;
-        cashAmount += total;
-      } else if (r.wth_payoption && r.wth_payoption !== "CS") {
-        onlineCount += 1;
-        onlineAmount += total;
-      }
-      if (
-        r.wth_type === "DL" &&
-        r.wth_status === "P" &&
-        bal === 0
+      const paid = r.wth_balancestatus === "PD";
+      const unpaid = r.wth_balancestatus === "UP";
+      const closed = r.wth_status === "C" || r.wth_status === "D";
+      const pending = r.wth_status === "P";
+      const pay = r.wth_payoption;
+      if (closed && paid && pay === "CS") {
+        cashSales += amt;
+      } else if (
+        closed &&
+        paid &&
+        (pay === "QR" || pay === "GC" || pay === "CR")
       ) {
-        pendingDelCount += 1;
-        pendingDelAmount += total;
+        onlinePayment += amt;
+      } else if (
+        pending &&
+        paid &&
+        (pay === "CS" || pay === "QR" || pay === "GC" || pay === "CR")
+      ) {
+        pendingDelivery += amt;
+      } else if (closed && unpaid) {
+        accountReceivable += bal;
       }
     }
+    const totalSales = cashSales + onlinePayment + pendingDelivery;
     return {
-      count: cashCount,
-      amount: cashAmount,
-      onlineCount,
-      onlineAmount,
-      balance,
-      balanceCount,
-      pendingDelCount,
-      pendingDelAmount,
+      count,
+      cashSales,
+      onlinePayment,
+      pendingDelivery,
+      accountReceivable,
       totalSales,
-      totalCount,
     };
-  }, [rangedRows, filter]);
+  }, [rangedRows, filter, matchesSearch]);
 
   const visible = useMemo(
     () =>
-      filter === "ALL"
-        ? rangedRows
-        : rangedRows.filter((r) => r.wth_type === filter),
-    [rangedRows, filter],
+      rangedRows.filter(
+        (r) =>
+          (filter === "ALL" || r.wth_type === filter) && matchesSearch(r),
+      ),
+    [rangedRows, filter, matchesSearch],
   );
 
   const activePreset = useMemo((): PresetKey | null => {
@@ -610,6 +630,95 @@ export default function TransactionScreen() {
     }
   }
 
+  const filterSummary = useMemo(() => {
+    const typeLabel = filter === "ALL" ? "All" : TYPE_LABEL[filter];
+    const dateLabel =
+      scopeMode === "all"
+        ? "All time"
+        : activePreset === "today"
+          ? "Today"
+          : activePreset === "7d"
+            ? "7d"
+            : activePreset === "30d"
+              ? "30d"
+              : activePreset === "month"
+                ? "Month"
+                : from === to
+                  ? formatDate(from)
+                  : `${formatDate(from)} — ${formatDate(to)}`;
+    return `${typeLabel} · ${dateLabel}`;
+  }, [filter, scopeMode, activePreset, from, to]);
+
+  async function handlePrintShiftReport() {
+    if (printingReport) return;
+    setPrintingReport(true);
+    setReportError(null);
+    try {
+      const todayIso = todayISODate();
+      const todayRows = rows.filter((r) => {
+        const iso = r.wth_datecreated ?? r.wth_date;
+        return iso && String(iso).slice(0, 10) === todayIso;
+      });
+
+      let cashSales = 0;
+      let onlinePayment = 0;
+      let pendingDelivery = 0;
+      let accountReceivable = 0;
+      const reportRows: ShiftReportRow[] = [];
+      for (const r of todayRows) {
+        const amt = Number(r.wth_totalamt) || 0;
+        const bal = Number(r.wth_balanceamt) || 0;
+        const paid = r.wth_balancestatus === "PD";
+        const unpaid = r.wth_balancestatus === "UP";
+        const closed = r.wth_status === "C" || r.wth_status === "D";
+        const pending = r.wth_status === "P";
+        const pay = r.wth_payoption;
+        if (closed && paid && pay === "CS") cashSales += amt;
+        else if (closed && paid && (pay === "QR" || pay === "GC" || pay === "CR"))
+          onlinePayment += amt;
+        else if (
+          pending &&
+          paid &&
+          (pay === "CS" || pay === "QR" || pay === "GC" || pay === "CR")
+        )
+          pendingDelivery += amt;
+        else if (closed && unpaid) accountReceivable += bal;
+
+        reportRows.push({
+          docno: r.wth_docno,
+          type: r.wth_type,
+          status: r.wth_status,
+          customer: r.customer_name ?? r.wth_cuscode ?? null,
+          payment: r.wth_payoption ?? "PL",
+          total: amt,
+          balance: bal,
+          balancePaid: r.wth_balancestatus === "PD",
+        });
+      }
+      const totalSales = cashSales + onlinePayment + pendingDelivery;
+
+      await printShiftReport({
+        printedAt: new Date(),
+        dateLabel: todayIso,
+        branchName: null,
+        cashier: null,
+        rows: reportRows,
+        totals: {
+          cashSales,
+          onlinePayment,
+          pendingDelivery,
+          accountReceivable,
+          totalSales,
+          count: todayRows.length,
+        },
+      });
+    } catch (err) {
+      setReportError(err instanceof Error ? err.message : "Could not print report.");
+    } finally {
+      setPrintingReport(false);
+    }
+  }
+
   if (loading) {
     return (
       <View className="flex-1 items-center justify-center bg-brand-50">
@@ -622,95 +731,51 @@ export default function TransactionScreen() {
     <View className="flex-1 bg-brand-50">
       <View className="border-b border-slate-200 bg-white px-4 py-3">
         <View className="flex-row items-center justify-between gap-2">
-          <View className="flex-row gap-2">
-            {(["ALL", "WI", "PU", "DL"] as const).map((k) => {
-              const active = filter === k;
-              return (
-                <Pressable
-                  key={k}
-                  onPress={() => setFilter(k)}
-                  className={`rounded-full px-3 py-1.5 ${
-                    active
-                      ? "bg-brand-600"
-                      : "border border-slate-200 bg-white active:bg-slate-100"
-                  }`}
-                >
-                  <Text
-                    className={`text-xs font-semibold ${
-                      active ? "text-white" : "text-slate-700"
-                    }`}
-                  >
-                    {k === "ALL" ? "All" : TYPE_LABEL[k]}
-                  </Text>
+          <View className="flex-row items-center gap-2">
+            <View className="flex-row items-center rounded-full border border-slate-200 bg-white px-2.5">
+              <Ionicons name="search" size={13} color="#94a3b8" />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search customer or doc #"
+                placeholderTextColor="#94a3b8"
+                className="ml-1.5 h-7 w-44 text-xs text-slate-800"
+              />
+              {search ? (
+                <Pressable onPress={() => setSearch("")} hitSlop={8}>
+                  <Ionicons name="close-circle" size={14} color="#94a3b8" />
                 </Pressable>
-              );
-            })}
+              ) : null}
+            </View>
+            <Pressable
+              onPress={() => setFiltersOpen(true)}
+              className="flex-row items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 active:bg-slate-100"
+            >
+              <Ionicons name="options-outline" size={14} color="#1858b8" />
+              <Text className="text-xs font-semibold text-slate-700">
+                {filterSummary}
+              </Text>
+            </Pressable>
           </View>
           <View className="flex-row items-center gap-2">
-            {canBackdate ? (
-              <>
-                <View className="flex-row gap-1.5">
-                  {(
-                    [
-                      ["today", "Today"],
-                      ["7d", "7d"],
-                      ["30d", "30d"],
-                      ["month", "Month"],
-                      ["all", "All"],
-                    ] as const
-                  ).map(([key, label]) => {
-                    const active = activePreset === key;
-                    return (
-                      <Pressable
-                        key={key}
-                        onPress={() => applyPreset(key)}
-                        className={`rounded-full px-2.5 py-1.5 ${
-                          active
-                            ? "bg-brand-100 active:bg-brand-200"
-                            : "bg-slate-100 active:bg-slate-200"
-                        }`}
-                      >
-                        <Text
-                          className={`text-xs font-semibold ${
-                            active ? "text-brand-700" : "text-slate-600"
-                          }`}
-                        >
-                          {label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                {scopeMode === "range" ? (
-                  <Pressable
-                    onPress={() => setRangePickerOpen(true)}
-                    className="flex-row items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1.5 active:bg-brand-100"
-                  >
-                    <Ionicons
-                      name="calendar-outline"
-                      size={13}
-                      color="#1858b8"
-                    />
-                    <Text className="text-xs font-semibold text-brand-700">
-                      {from === to
-                        ? formatDate(from)
-                        : `${formatDate(from)} — ${formatDate(to)}`}
-                    </Text>
-                  </Pressable>
-                ) : (
-                  <View className="flex-row items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1.5">
-                    <Ionicons
-                      name="infinite-outline"
-                      size={13}
-                      color="#1858b8"
-                    />
-                    <Text className="text-xs font-semibold text-brand-700">
-                      All time
-                    </Text>
-                  </View>
-                )}
-              </>
-            ) : null}
+            <Pressable
+              onPress={() => void handlePrintShiftReport()}
+              disabled={printingReport}
+              className={`flex-row items-center gap-1.5 rounded-full px-3 py-1.5 shadow-sm ${
+                printingReport
+                  ? "bg-emerald-500/60"
+                  : "bg-emerald-600 active:bg-emerald-700"
+              }`}
+            >
+              {printingReport ? (
+                <ActivityIndicator size="small" color="#ffffff" />
+              ) : (
+                <Ionicons name="print-outline" size={14} color="#ffffff" />
+              )}
+              <Text className="text-xs font-semibold text-white">
+                Shift Report
+              </Text>
+            </Pressable>
             <Pressable
               onPress={() => router.push("/pos")}
               className="flex-row items-center gap-1.5 rounded-full bg-brand-600 px-3 py-1.5 shadow-sm active:bg-brand-700"
@@ -788,9 +853,11 @@ export default function TransactionScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
         }
         ListHeaderComponent={
-          error ? (
+          error || reportError ? (
             <View className="m-3 rounded-xl border border-red-200 bg-red-50 p-3">
-              <Text className="text-sm text-red-700">{error}</Text>
+              <Text className="text-sm text-red-700">
+                {error ?? reportError}
+              </Text>
             </View>
           ) : (
             <View />
@@ -892,57 +959,49 @@ export default function TransactionScreen() {
       <View className="border-t border-slate-200 bg-white px-4 py-3">
         <View className="flex-row items-baseline justify-end gap-3">
           <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Cash sales ({totals.count})
+            Cash Sales
           </Text>
-          <Text className="w-40 text-right text-lg font-bold text-slate-900">
-            {formatPeso(totals.amount)}
+          <Text className="min-w-[140px] text-right text-lg font-bold text-slate-900">
+            {formatPeso(totals.cashSales)}
           </Text>
         </View>
         <View className="mt-1 flex-row items-baseline justify-end gap-3">
           <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Online payments ({totals.onlineCount})
+            Online Payment
           </Text>
-          <Text className="w-40 text-right text-lg font-bold text-slate-900">
-            {formatPeso(totals.onlineAmount)}
+          <Text className="min-w-[140px] text-right text-lg font-bold text-slate-900">
+            {formatPeso(totals.onlinePayment)}
+          </Text>
+        </View>
+        <View className="mt-1 flex-row items-baseline justify-end gap-3">
+          <Text className="text-sm font-semibold uppercase tracking-wide text-slate-500">
+            Pending Delivery
+          </Text>
+          <Text className="min-w-[140px] text-right text-lg font-bold text-slate-900">
+            {formatPeso(totals.pendingDelivery)}
           </Text>
         </View>
         <View className="mt-1 flex-row items-baseline justify-end gap-3">
           <Text
             className={`text-sm font-semibold uppercase tracking-wide ${
-              totals.pendingDelCount > 0 ? "text-sky-700" : "text-slate-500"
+              totals.accountReceivable > 0 ? "text-rose-600" : "text-slate-500"
             }`}
           >
-            Pending del ({totals.pendingDelCount})
+            Account Receivable
           </Text>
           <Text
-            className={`w-40 text-right text-lg font-bold ${
-              totals.pendingDelCount > 0 ? "text-sky-700" : "text-slate-400"
+            className={`min-w-[140px] text-right text-lg font-bold ${
+              totals.accountReceivable > 0 ? "text-rose-600" : "text-slate-400"
             }`}
           >
-            {formatPeso(totals.pendingDelAmount)}
-          </Text>
-        </View>
-        <View className="mt-1 flex-row items-baseline justify-end gap-3">
-          <Text
-            className={`text-sm font-semibold uppercase tracking-wide ${
-              totals.balance > 0 ? "text-rose-600" : "text-slate-500"
-            }`}
-          >
-            Accounts receivable ({totals.balanceCount})
-          </Text>
-          <Text
-            className={`w-40 text-right text-lg font-bold ${
-              totals.balance > 0 ? "text-rose-600" : "text-slate-400"
-            }`}
-          >
-            {formatPeso(totals.balance)}
+            {formatPeso(totals.accountReceivable)}
           </Text>
         </View>
         <View className="mt-1 flex-row items-baseline justify-end gap-3">
           <Text className="text-sm font-semibold uppercase tracking-wide text-emerald-600">
-            Total sales ({totals.totalCount})
+            Total Sales ({totals.count})
           </Text>
-          <Text className="w-40 text-right text-lg font-bold text-emerald-600">
+          <Text className="min-w-[140px] text-right text-lg font-bold text-emerald-600">
             {formatPeso(totals.totalSales)}
           </Text>
         </View>
@@ -961,6 +1020,125 @@ export default function TransactionScreen() {
           setScopeMode("range");
         }}
       />
+
+      <Modal
+        visible={filtersOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFiltersOpen(false)}
+      >
+        <View className="flex-1 items-center justify-center bg-black/50 px-6">
+          <View className="w-full max-w-md rounded-2xl bg-white p-5 shadow">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-lg font-bold text-slate-900">Filters</Text>
+              <Pressable
+                onPress={() => setFiltersOpen(false)}
+                hitSlop={10}
+                className="h-9 w-9 items-center justify-center rounded-full active:bg-slate-100"
+              >
+                <Ionicons name="close" size={20} color="#475569" />
+              </Pressable>
+            </View>
+
+            <Text className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Type
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              {(["ALL", "WI", "PU", "DL"] as const).map((k) => {
+                const active = filter === k;
+                return (
+                  <Pressable
+                    key={k}
+                    onPress={() => setFilter(k)}
+                    className={`rounded-full px-3 py-1.5 ${
+                      active
+                        ? "bg-brand-600"
+                        : "border border-slate-200 bg-white active:bg-slate-100"
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs font-semibold ${
+                        active ? "text-white" : "text-slate-700"
+                      }`}
+                    >
+                      {k === "ALL" ? "All" : TYPE_LABEL[k]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {canBackdate ? (
+              <>
+                <Text className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Date
+                </Text>
+                <View className="flex-row flex-wrap gap-2">
+                  {(
+                    [
+                      ["today", "Today"],
+                      ["7d", "7d"],
+                      ["30d", "30d"],
+                      ["month", "Month"],
+                      ["all", "All time"],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const active = activePreset === key;
+                    return (
+                      <Pressable
+                        key={key}
+                        onPress={() => applyPreset(key)}
+                        className={`rounded-full px-3 py-1.5 ${
+                          active
+                            ? "bg-brand-100 active:bg-brand-200"
+                            : "bg-slate-100 active:bg-slate-200"
+                        }`}
+                      >
+                        <Text
+                          className={`text-xs font-semibold ${
+                            active ? "text-brand-700" : "text-slate-600"
+                          }`}
+                        >
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Pressable
+                  onPress={() => {
+                    setFiltersOpen(false);
+                    setRangePickerOpen(true);
+                  }}
+                  className="mt-3 flex-row items-center justify-center gap-2 rounded-xl bg-brand-50 px-3 py-2.5 active:bg-brand-100"
+                >
+                  <Ionicons
+                    name="calendar-outline"
+                    size={14}
+                    color="#1858b8"
+                  />
+                  <Text className="text-xs font-semibold text-brand-700">
+                    {scopeMode === "range" && activePreset === null
+                      ? from === to
+                        ? formatDate(from)
+                        : `${formatDate(from)} — ${formatDate(to)}`
+                      : "Custom range"}
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
+
+            <Pressable
+              onPress={() => setFiltersOpen(false)}
+              className="mt-5 rounded-xl bg-brand-600 px-4 py-3 active:bg-brand-700"
+            >
+              <Text className="text-center text-sm font-semibold text-white">
+                Done
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={selected !== null}
@@ -1089,16 +1267,14 @@ export default function TransactionScreen() {
                             className="text-sm text-slate-900"
                             numberOfLines={1}
                           >
+                            {d.wr_desc ?? d.wtd_itemcode}
+                          </Text>
+                          <Text
+                            className="text-[11px] text-slate-600"
+                            numberOfLines={1}
+                          >
                             {d.wtd_itemcode}
                           </Text>
-                          {d.wr_desc ? (
-                            <Text
-                              className="text-[11px] text-slate-600"
-                              numberOfLines={1}
-                            >
-                              {d.wr_desc}
-                            </Text>
-                          ) : null}
                           <Text className="text-[11px] text-slate-500">
                             {d.wtd_qty} ×{" "}
                             {formatPeso(Number(d.wtd_uprice) || 0)}
@@ -1797,12 +1973,13 @@ export default function TransactionScreen() {
                     ["QR", "QR.PH"],
                     ["GC", "GCash"],
                     ["CH", "Charge"],
+                    [null, "Pay Later"],
                   ] as const
                 ).map(([key, label]) => {
                   const active = editPayoption === key;
                   return (
                     <Pressable
-                      key={key}
+                      key={label}
                       onPress={() => setEditPayoption(key)}
                       disabled={editing}
                       className={`flex-1 items-center rounded-lg py-2 ${

@@ -93,47 +93,52 @@ export default function SalesScreen() {
     let cashAmount = 0;
     let onlineCount = 0;
     let onlineAmount = 0;
-    let balance = 0;
-    let balanceCount = 0;
     let pendingDelCount = 0;
     let pendingDelAmount = 0;
-    let totalSales = 0;
-    let totalCount = 0;
+    let arCount = 0;
+    let arAmount = 0;
     for (const r of rows) {
       if (filter !== "ALL" && r.wth_type !== filter) continue;
-      const total = Number(r.wth_totalamt) || 0;
+      const amt = Number(r.wth_totalamt) || 0;
       const bal = Number(r.wth_balanceamt) || 0;
-      totalSales += total;
-      totalCount += 1;
-      balance += bal;
-      if (bal > 0) balanceCount += 1;
-      if (r.wth_payoption === "CS") {
+      const paid = r.wth_balancestatus === "PD";
+      const unpaid = r.wth_balancestatus === "UP";
+      const closed = r.wth_status === "C" || r.wth_status === "D";
+      const pending = r.wth_status === "P";
+      const pay = r.wth_payoption;
+      if (closed && paid && pay === "CS") {
         cashCount += 1;
-        cashAmount += total;
-      } else if (r.wth_payoption && r.wth_payoption !== "CS") {
+        cashAmount += amt;
+      } else if (
+        closed &&
+        paid &&
+        (pay === "QR" || pay === "GC" || pay === "CR")
+      ) {
         onlineCount += 1;
-        onlineAmount += total;
-      }
-      if (
-        r.wth_type === "DL" &&
-        r.wth_status === "P" &&
-        bal === 0
+        onlineAmount += amt;
+      } else if (
+        pending &&
+        paid &&
+        (pay === "CS" || pay === "QR" || pay === "GC" || pay === "CR")
       ) {
         pendingDelCount += 1;
-        pendingDelAmount += total;
+        pendingDelAmount += amt;
+      } else if (closed && unpaid) {
+        arCount += 1;
+        arAmount += bal;
       }
     }
+    const totalSales = cashAmount + onlineAmount + pendingDelAmount;
     return {
-      count: cashCount,
-      amount: cashAmount,
+      cashCount,
+      cashAmount,
       onlineCount,
       onlineAmount,
-      balance,
-      balanceCount,
       pendingDelCount,
       pendingDelAmount,
+      arCount,
+      arAmount,
       totalSales,
-      totalCount,
     };
   }, [rows, filter]);
 
@@ -346,18 +351,18 @@ export default function SalesScreen() {
               <View className="flex-row flex-wrap gap-2">
                 <View className="min-w-[48%] flex-1 rounded-xl border border-slate-200 bg-white p-3">
                   <Text className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    Cash sales
+                    Cash Sales
                   </Text>
                   <Text className="text-lg font-bold text-slate-900">
-                    {formatPeso(totals.amount)}
+                    {formatPeso(totals.cashAmount)}
                   </Text>
                   <Text className="text-[11px] text-slate-500">
-                    {totals.count} transactions
+                    {totals.cashCount} transactions
                   </Text>
                 </View>
                 <View className="min-w-[48%] flex-1 rounded-xl border border-slate-200 bg-white p-3">
                   <Text className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    Online payments
+                    Online Payment
                   </Text>
                   <Text className="text-lg font-bold text-slate-900">
                     {formatPeso(totals.onlineAmount)}
@@ -368,7 +373,7 @@ export default function SalesScreen() {
                 </View>
                 <View className="min-w-[48%] flex-1 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
                   <Text className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
-                    Total sales
+                    Total Sales
                   </Text>
                   <Text className="text-lg font-bold text-emerald-700">
                     {formatPeso(totals.totalSales)}
@@ -391,7 +396,7 @@ export default function SalesScreen() {
                         : "text-slate-500"
                     }`}
                   >
-                    Pending del
+                    Pending Delivery
                   </Text>
                   <Text
                     className={`text-lg font-bold ${
@@ -414,31 +419,31 @@ export default function SalesScreen() {
                 </View>
                 <View
                   className={`min-w-[48%] flex-1 rounded-xl border p-3 ${
-                    totals.balance > 0
+                    totals.arAmount > 0
                       ? "border-rose-200 bg-rose-50"
                       : "border-slate-200 bg-white"
                   }`}
                 >
                   <Text
                     className={`text-[10px] font-semibold uppercase tracking-wide ${
-                      totals.balance > 0 ? "text-rose-700" : "text-slate-500"
+                      totals.arAmount > 0 ? "text-rose-700" : "text-slate-500"
                     }`}
                   >
-                    Accounts receivable
+                    Account Receivable
                   </Text>
                   <Text
                     className={`text-lg font-bold ${
-                      totals.balance > 0 ? "text-rose-700" : "text-slate-400"
+                      totals.arAmount > 0 ? "text-rose-700" : "text-slate-400"
                     }`}
                   >
-                    {formatPeso(totals.balance)}
+                    {formatPeso(totals.arAmount)}
                   </Text>
                   <Text
                     className={`text-[11px] ${
-                      totals.balance > 0 ? "text-rose-600" : "text-slate-500"
+                      totals.arAmount > 0 ? "text-rose-600" : "text-slate-500"
                     }`}
                   >
-                    {totals.balanceCount} transactions
+                    {totals.arCount} transactions
                   </Text>
                 </View>
                 <View className="min-w-[48%] flex-1 rounded-xl border border-slate-200 bg-white p-3">

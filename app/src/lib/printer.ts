@@ -3,7 +3,12 @@ import { PermissionsAndroid, Platform } from "react-native";
 import EscPosPrinter from "../../modules/escpos-printer";
 import { PRINT_BRIDGE_URL, RECEIPT_WIDTH } from "./constants";
 import { getPrinterConfig, type PrinterConfig } from "./printerSettings";
-import { buildReceipt, type ReceiptData } from "./receipt";
+import {
+  buildReceipt,
+  buildShiftReport,
+  type ReceiptData,
+  type ShiftReportData,
+} from "./receipt";
 
 export const nativePrintingAvailable = EscPosPrinter !== null;
 
@@ -73,6 +78,12 @@ export async function printReceipt(receipt: ReceiptData): Promise<void> {
   const config = await getPrinterConfig();
   const width = config?.width ?? RECEIPT_WIDTH;
   await send(config, buildReceipt(receipt, width));
+}
+
+export async function printShiftReport(data: ShiftReportData): Promise<void> {
+  const config = await getPrinterConfig();
+  const width = config?.width ?? RECEIPT_WIDTH;
+  await send(config, buildShiftReport(data, width));
 }
 
 export async function printTestPage(config: PrinterConfig): Promise<void> {

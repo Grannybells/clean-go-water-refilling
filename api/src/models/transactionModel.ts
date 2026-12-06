@@ -233,7 +233,10 @@ export const editTransaction = async (
     );
     const oldTotal = Number(header.wth_totalamt) || 0;
     const oldBalance = Number(header.wth_balanceamt) || 0;
-    const collected = Math.max(0, oldTotal - oldBalance);
+    // Pay Later (payoption=null) resets any prior collection — the balance
+    // becomes the full new total and the row flips to unpaid.
+    const payLater = input.payoption === null;
+    const collected = payLater ? 0 : Math.max(0, oldTotal - oldBalance);
     const newBalance = Number(Math.max(0, newTotal - collected).toFixed(2));
     const newBalanceStatus: BalanceStatus = newBalance <= 0 ? 'PD' : 'UP';
 

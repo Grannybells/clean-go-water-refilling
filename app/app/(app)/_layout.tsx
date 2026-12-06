@@ -1,12 +1,17 @@
 import { Drawer } from "expo-router/drawer";
+import { View } from "react-native";
 
 import DrawerContent from "@/components/DrawerContent";
 import HeaderClock from "@/components/HeaderClock";
+import KeyboardHost from "@/components/CustomKeyboard/KeyboardHost";
+import { KeyboardProvider } from "@/components/CustomKeyboard/KeyboardContext";
 import { TransactionDateProvider } from "@/context/TransactionDateContext";
 
 export default function AppLayout() {
   return (
     <TransactionDateProvider>
+    <KeyboardProvider>
+    <View style={{ flex: 1 }}>
     <Drawer
       drawerContent={(props) => {
         const Content = DrawerContent as unknown as React.ComponentType<any>;
@@ -29,7 +34,11 @@ export default function AppLayout() {
       <Drawer.Screen name="soa" options={{ title: "Statement of Accounts" }} />
       <Drawer.Screen name="users" options={{ title: "Users" }} />
       <Drawer.Screen name="settings" options={{ title: "Settings" }} />
+      <Drawer.Screen name="setup" options={{ title: "Setup" }} />
     </Drawer>
+    <KeyboardHost />
+    </View>
+    </KeyboardProvider>
     </TransactionDateProvider>
   );
 }
