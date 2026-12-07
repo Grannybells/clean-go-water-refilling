@@ -1,5 +1,5 @@
 import { api } from "./api";
-import type { TxnHeader, TxnWithDetails, PayOption } from "./sales";
+import type { TxnDetail, TxnHeader, TxnWithDetails, PayOption } from "./sales";
 
 export type {
   TxnHeader,
@@ -8,6 +8,20 @@ export type {
   TxnType,
   PayOption,
 } from "./sales";
+
+// Line items for every transaction dated (business or entry date) within
+// from..to, for the shift report. Omit both for all dates.
+export async function listTransactionDetailsInRange(
+  from?: string,
+  to?: string,
+): Promise<TxnDetail[]> {
+  const qs = from && to ? `?from=${from}&to=${to}` : "";
+  const { details } = await api.get<{ details: TxnDetail[] }>(
+    `/api/transactions/details${qs}`,
+    { timeoutMs: 60000 },
+  );
+  return details;
+}
 
 export interface CloseLineUpdate {
   seqno: number;

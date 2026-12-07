@@ -74,10 +74,17 @@ async function send(config: PrinterConfig | null, data: number[]) {
   }
 }
 
+// Every sale prints twice in one job, cut between: one for the customer and
+// one for the store.
+const RECEIPT_COPIES = ["CUSTOMER COPY", "STORE COPY"];
+
 export async function printReceipt(receipt: ReceiptData): Promise<void> {
   const config = await getPrinterConfig();
   const width = config?.width ?? RECEIPT_WIDTH;
-  await send(config, buildReceipt(receipt, width));
+  const data = RECEIPT_COPIES.flatMap((copyLabel) =>
+    buildReceipt({ ...receipt, copyLabel }, width),
+  );
+  await send(config, data);
 }
 
 export async function printShiftReport(data: ShiftReportData): Promise<void> {

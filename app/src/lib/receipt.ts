@@ -5,6 +5,8 @@ import { RECEIPT_WIDTH } from "./constants";
 
 const ESC = 0x1b;
 const GS = 0x1d;
+// Default line height on 203dpi printers like the Xprinter (~3.75mm).
+const DOTS_PER_LINE = 30;
 
 export interface ReceiptLine {
   desc: string;
@@ -20,6 +22,7 @@ export interface ReceiptData {
   cashier?: string | null;
   customerName?: string | null;
   customerCode?: string | null;
+  customerAddress?: string | null;
   mode: "walkin" | "pickup" | "delivery";
   paymentLabel: string;
   payLater: boolean;
@@ -27,6 +30,8 @@ export interface ReceiptData {
   total: number;
   tendered?: number | null;
   change?: number | null;
+  // Printed under the header, e.g. "CUSTOMER COPY".
+  copyLabel?: string | null;
 }
 
 const MODE_LABELS: Record<ReceiptData["mode"], string> = {
@@ -115,6 +120,12 @@ class EscPos {
     if (space >= 1) return this.line(l + " ".repeat(space) + r);
     return this.line(l).line(r.padStart(width));
   }
+  // Blank paper, n lines tall. Fractions allowed (e.g. 1.5): uses ESC J,
+  // which feeds by dots; a default text line is about 30 dots.
+  feed(n: number) {
+    const dots = Math.max(1, Math.min(255, Math.round(n * DOTS_PER_LINE)));
+    return this.raw(ESC, 0x4a, dots);
+  }
   feedAndCut() {
     return this.raw(ESC, 0x64, 4).raw(GS, 0x56, 0x42, 0x00);
   }
@@ -130,17 +141,28 @@ export function buildReceipt(r: ReceiptData, width = RECEIPT_WIDTH): number[] {
   p.size("normal").bold(false).line("Water Refilling Station");
   if (r.branchName) for (const l of wrap(ascii(r.branchName), width)) p.line(l);
   p.line();
+  if (r.copyLabel) {
+    p.bold(true).line(`*** ${r.copyLabel} ***`).bold(false);
+  }
 
   p.align("left").rule();
-  p.pair("Ref No.", r.docno);
+  p.pair("Transaction No.", r.docno);
   p.pair("Date", dateTime(r.printedAt));
   if (r.txnDate) p.pair("Txn date", r.txnDate);
   if (r.cashier) p.pair("Cashier", r.cashier);
   p.pair("Type", MODE_LABELS[r.mode]);
   if (r.customerName) {
-    p.line("Customer:");
-    for (const l of wrap(ascii(r.customerName), width)) p.line(l);
-    if (r.customerCode) p.line(r.customerCode);
+    if (r.customerCode) p.pair("Customer No.", r.customerCode);
+    // Value column sits right of the label; long names/addresses wrap
+    // inside it and every line stays right-aligned.
+    const label = "Customer Details";
+    const valueW = width - label.length - 1;
+    const details = wrap(ascii(r.customerName), valueW);
+    if (r.customerAddress?.trim()) {
+      details.push(...wrap(ascii(r.customerAddress), valueW));
+    }
+    p.pair(label, details[0]);
+    for (const l of details.slice(1)) p.line(l.padStart(width));
   }
   p.rule();
 
@@ -181,28 +203,43 @@ export function buildReceipt(r: ReceiptData, width = RECEIPT_WIDTH): number[] {
   }
   p.rule();
 
-  p.align("center").line("Thank you!").line("Please come again.");
+  // Filled in by hand at the counter, so leave generous writing space.
+  const blank = "_".repeat(Math.min(20, width - 12));
+  p.bold(true).line("RETURNED CONTAINER").bold(false);
+  p.feed(1.5);
+  p.line(`Round   ${blank}`);
+  p.feed(1.5);
+  p.line(`Slim    ${blank}`);
+  p.feed(4);
+  p.rule();
+  p.align("center").line("Customer Signature");
+  p.feed(1);
+
+  p.line("Thank you!").line("Please come again.");
   p.feedAndCut();
   return p.build();
 }
 
-export interface ShiftReportRow {
-  docno: string;
-  type: "WI" | "PU" | "DL";
-  status: string;
-  customer: string | null;
-  payment: string;
-  total: number;
-  balance: number;
-  balancePaid: boolean;
+export interface ShiftReportItem {
+  desc: string;
+  code: string;
+  qty: number;
+  amount: number;
+}
+
+export interface ShiftReportSection {
+  title: string;
+  items: ShiftReportItem[];
 }
 
 export interface ShiftReportData {
   printedAt: Date;
   dateLabel: string;
+  // Active type/search filters, e.g. "Delivery, "juan"". Null when none.
+  filterLabel?: string | null;
   branchName?: string | null;
   cashier?: string | null;
-  rows: ShiftReportRow[];
+  sections: ShiftReportSection[];
   totals: {
     cashSales: number;
     onlinePayment: number;
@@ -212,12 +249,6 @@ export interface ShiftReportData {
     count: number;
   };
 }
-
-const TYPE_CODE: Record<"WI" | "PU" | "DL", string> = {
-  WI: "WI",
-  PU: "PU",
-  DL: "DL",
-};
 
 export function buildShiftReport(
   r: ShiftReportData,
@@ -232,49 +263,49 @@ export function buildShiftReport(
 
   p.align("left").rule();
   p.pair("Date", r.dateLabel);
+  if (r.filterLabel) p.pair("Filter", r.filterLabel);
   p.pair("Printed", dateTime(r.printedAt));
   if (r.cashier) p.pair("Cashier", r.cashier);
   p.pair("Txns", String(r.totals.count));
   p.rule();
 
-  if (r.rows.length === 0) {
-    p.align("center").line("No transactions today.");
-    p.align("left").rule();
-  } else {
-    const docW = Math.min(9, Math.max(7, Math.floor(width * 0.18)));
-    const typeW = 3;
-    const payW = 3;
-    const amtW = 10;
-    const custW = Math.max(6, width - docW - typeW - payW - amtW - 4);
-    p.bold(true).line(
-      "Doc#".padEnd(docW) +
-        " " +
-        "T".padEnd(typeW) +
-        " " +
-        "Customer".padEnd(custW) +
-        " " +
-        "P".padEnd(payW) +
-        " " +
-        "Amount".padStart(amtW),
-    );
-    p.bold(false).rule();
-    for (const row of r.rows) {
-      const doc = ascii(row.docno).slice(0, docW).padEnd(docW);
-      const type = TYPE_CODE[row.type].padEnd(typeW);
-      const cust = ascii(row.customer ?? "Walk-in").slice(0, custW).padEnd(custW);
-      const pay = ascii(row.payment).slice(0, payW).padEnd(payW);
-      const amt = money(row.total).padStart(amtW);
-      p.line(`${doc} ${type} ${cust} ${pay} ${amt}`);
-      if (!row.balancePaid && row.balance > 0) {
-        p.line(
-          "".padEnd(docW + 1 + typeW + 1) +
-            `Balance: ${money(row.balance)}`.padStart(custW + 1 + payW + 1 + amtW),
-        );
-      }
-    }
-    p.rule();
-  }
+  // One block per section: product description with total QTY and AMT,
+  // product code underneath, then a section subtotal.
+  const qtyW = width >= 40 ? 6 : 5;
+  const amtW = width >= 40 ? 12 : 10;
+  const descW = width - qtyW - amtW;
+  const row = (d: string, q: string, a: string) =>
+    p.line(d.padEnd(descW) + q.padStart(qtyW) + a.padStart(amtW));
 
+  for (const section of r.sections) {
+    p.line();
+    p.bold(true);
+    const title = wrap(ascii(section.title), descW - 1);
+    row(title[0], "QTY", "AMT");
+    for (const l of title.slice(1)) p.line(l);
+    p.bold(false).rule();
+    if (section.items.length === 0) {
+      p.line("  (none)");
+    } else {
+      let qty = 0;
+      let amount = 0;
+      for (const item of section.items) {
+        const desc = wrap(ascii(item.desc), descW - 1);
+        row(desc[0], String(item.qty), money(item.amount));
+        for (const l of desc.slice(1)) p.line(l);
+        p.line(`  ${ascii(item.code)}`);
+        qty += item.qty;
+        amount += item.amount;
+      }
+      p.line("-".repeat(width));
+      p.bold(true);
+      row("Subtotal", String(qty), money(amount));
+      p.bold(false);
+    }
+  }
+  p.line().rule();
+
+  p.bold(true).line("SUMMARY").bold(false);
   p.pair("Cash Sales", money(r.totals.cashSales));
   p.pair("Online Payment", money(r.totals.onlinePayment));
   p.pair("Pending Delivery", money(r.totals.pendingDelivery));

@@ -136,6 +136,45 @@ export const listTransactionDetails = async (
 };
 
 /**
+ * Line items for every transaction whose business date (wth_date) or
+ * entry date (wth_datecreated) falls in the range. Used by the shift report;
+ * the client narrows the result to the transactions it is showing. Omit
+ * from/to for all dates.
+ */
+export const listDetailsInRange = async (
+  branchId: string | null,
+  from: string | null,
+  to: string | null
+): Promise<TxnDetail[]> => {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (branchId) {
+    clauses.push('h.wth_stncode = ?');
+    params.push(branchId);
+  }
+  if (from && to) {
+    clauses.push(
+      `(CAST(h.wth_date AS DATE) BETWEEN ? AND ?
+        OR CAST(h.wth_datecreated AS DATE) BETWEEN ? AND ?)`
+    );
+    params.push(from, to, from, to);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const [rows] = await pool.query<RowDataPacket>(
+    `SELECT d.wtd_refno, d.wtd_stncode, d.wtd_docno, d.wtd_seqno, d.wtd_itemcode,
+            d.wtd_qty, d.wtd_uprice, d.wtd_amount,
+            p.wr_desc
+       FROM water_trandetails d
+       JOIN water_tranheader h ON h.wth_docno = d.wtd_docno
+       LEFT JOIN pdtitem_water p ON p.wr_code = d.wtd_itemcode
+       ${where}
+       ORDER BY d.wtd_docno, d.wtd_seqno ASC`,
+    params
+  );
+  return rows as TxnDetail[];
+};
+
+/**
  * Closes a pending pickup or delivery transaction. Both terminal states
  * resolve to wth_status = 'C' — delivery no longer has its own 'D' status.
  * Line qtypickup updates are applied in the same DB transaction.

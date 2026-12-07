@@ -25,13 +25,14 @@ import {
 } from "@/lib/dates";
 import { formatPeso, listWaterProducts, unitPriceFor } from "@/lib/products";
 import { printShiftReport } from "@/lib/printer";
-import type { ShiftReportRow } from "@/lib/receipt";
+import type { ShiftReportItem, ShiftReportSection } from "@/lib/receipt";
 import {
   closeTransaction,
   collectSalePayment,
   deleteTransaction,
   editTransaction,
   getTransaction,
+  listTransactionDetailsInRange,
   listTransactions,
   type EditLineInput,
   type TxnDetail,
@@ -571,8 +572,7 @@ export default function TransactionScreen() {
   const visible = useMemo(
     () =>
       rangedRows.filter(
-        (r) =>
-          (filter === "ALL" || r.wth_type === filter) && matchesSearch(r),
+        (r) => (filter === "ALL" || r.wth_type === filter) && matchesSearch(r),
       ),
     [rangedRows, filter, matchesSearch],
   );
@@ -654,66 +654,80 @@ export default function TransactionScreen() {
     setPrintingReport(true);
     setReportError(null);
     try {
-      const todayIso = todayISODate();
-      const todayRows = rows.filter((r) => {
-        const iso = r.wth_datecreated ?? r.wth_date;
-        return iso && String(iso).slice(0, 10) === todayIso;
-      });
+      // Report covers exactly what the list shows: same date range, type
+      // filter and search, with the same summary totals as the screen.
+      const details =
+        scopeMode === "all"
+          ? await listTransactionDetailsInRange()
+          : await listTransactionDetailsInRange(from, to);
+      const byDocno = new Map(visible.map((r) => [r.wth_docno, r]));
 
-      let cashSales = 0;
-      let onlinePayment = 0;
-      let pendingDelivery = 0;
-      let accountReceivable = 0;
-      const reportRows: ShiftReportRow[] = [];
-      for (const r of todayRows) {
-        const amt = Number(r.wth_totalamt) || 0;
-        const bal = Number(r.wth_balanceamt) || 0;
-        const paid = r.wth_balancestatus === "PD";
-        const unpaid = r.wth_balancestatus === "UP";
-        const closed = r.wth_status === "C" || r.wth_status === "D";
-        const pending = r.wth_status === "P";
-        const pay = r.wth_payoption;
-        if (closed && paid && pay === "CS") cashSales += amt;
-        else if (closed && paid && (pay === "QR" || pay === "GC" || pay === "CR"))
-          onlinePayment += amt;
-        else if (
-          pending &&
-          paid &&
-          (pay === "CS" || pay === "QR" || pay === "GC" || pay === "CR")
-        )
-          pendingDelivery += amt;
-        else if (closed && unpaid) accountReceivable += bal;
+      // Closed & paid orders go under their type; closed & unpaid only under
+      // Account Receivable; every pending order under Pending.
+      const SECTIONS = [
+        { key: "DL", title: "DELIVERY - DL (CLOSED)" },
+        { key: "WI", title: "WALK-IN - WI (CLOSED)" },
+        { key: "PU", title: "PICKUP - PU (CLOSED)" },
+        { key: "AR", title: "ACCOUNT RECEIVABLE (CLOSED)" },
+        { key: "P", title: "PENDING (ALL)" },
+      ] as const;
+      type SectionKey = (typeof SECTIONS)[number]["key"];
+      const sectionOf = (h: TxnHeader): SectionKey | null => {
+        if (h.wth_status === "P") return "P";
+        if (h.wth_status !== "C" && h.wth_status !== "D") return null;
+        if (h.wth_balancestatus === "UP") return "AR";
+        return h.wth_type;
+      };
 
-        reportRows.push({
-          docno: r.wth_docno,
-          type: r.wth_type,
-          status: r.wth_status,
-          customer: r.customer_name ?? r.wth_cuscode ?? null,
-          payment: r.wth_payoption ?? "PL",
-          total: amt,
-          balance: bal,
-          balancePaid: r.wth_balancestatus === "PD",
-        });
+      const grouped = new Map<SectionKey, Map<string, ShiftReportItem>>(
+        SECTIONS.map((s) => [s.key, new Map()]),
+      );
+      for (const d of details) {
+        const header = byDocno.get(d.wtd_docno);
+        if (!header) continue;
+        const key = sectionOf(header);
+        if (!key) continue;
+        const items = grouped.get(key)!;
+        const item = items.get(d.wtd_itemcode) ?? {
+          desc: d.wr_desc ?? d.wtd_itemcode,
+          code: d.wtd_itemcode,
+          qty: 0,
+          amount: 0,
+        };
+        item.qty += Number(d.wtd_qty) || 0;
+        item.amount += Number(d.wtd_amount) || 0;
+        items.set(d.wtd_itemcode, item);
       }
-      const totalSales = cashSales + onlinePayment + pendingDelivery;
+      const sections: ShiftReportSection[] = SECTIONS.map((s) => ({
+        title: s.title,
+        items: [...grouped.get(s.key)!.values()].sort((a, b) =>
+          a.desc.localeCompare(b.desc),
+        ),
+      }));
+
+      const dateLabel =
+        scopeMode === "all"
+          ? "All time"
+          : from === to
+            ? from
+            : `${from} to ${to}`;
+      const filterParts: string[] = [];
+      if (filter !== "ALL") filterParts.push(TYPE_LABEL[filter]);
+      if (normalizedSearch) filterParts.push(`"${search.trim()}"`);
 
       await printShiftReport({
         printedAt: new Date(),
-        dateLabel: todayIso,
+        dateLabel,
+        filterLabel: filterParts.length ? filterParts.join(", ") : null,
         branchName: null,
         cashier: null,
-        rows: reportRows,
-        totals: {
-          cashSales,
-          onlinePayment,
-          pendingDelivery,
-          accountReceivable,
-          totalSales,
-          count: todayRows.length,
-        },
+        sections,
+        totals,
       });
     } catch (err) {
-      setReportError(err instanceof Error ? err.message : "Could not print report.");
+      setReportError(
+        err instanceof Error ? err.message : "Could not print report.",
+      );
     } finally {
       setPrintingReport(false);
     }
@@ -730,38 +744,38 @@ export default function TransactionScreen() {
   return (
     <View className="flex-1 bg-brand-50">
       <View className="border-b border-slate-200 bg-white px-4 py-3">
-        <View className="flex-row items-center justify-between gap-2">
-          <View className="flex-row items-center gap-2">
-            <View className="flex-row items-center rounded-full border border-slate-200 bg-white px-2.5">
-              <Ionicons name="search" size={13} color="#94a3b8" />
+        <View className="flex-row items-center justify-between gap-3">
+          <View className="flex-1 flex-row items-center gap-3">
+            <View className="max-w-md flex-1 flex-row items-center rounded-full border border-slate-300 bg-white px-3.5">
+              <Ionicons name="search" size={16} color="#94a3b8" />
               <TextInput
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search customer or doc #"
                 placeholderTextColor="#94a3b8"
-                className="ml-1.5 h-7 w-44 text-xs text-slate-800"
+                className="ml-2 h-9 flex-1 text-sm text-slate-800"
               />
               {search ? (
-                <Pressable onPress={() => setSearch("")} hitSlop={8}>
-                  <Ionicons name="close-circle" size={14} color="#94a3b8" />
+                <Pressable onPress={() => setSearch("")} hitSlop={10}>
+                  <Ionicons name="close-circle" size={18} color="#94a3b8" />
                 </Pressable>
               ) : null}
             </View>
             <Pressable
               onPress={() => setFiltersOpen(true)}
-              className="flex-row items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 active:bg-slate-100"
+              className="h-9 flex-row items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 active:bg-slate-100"
             >
-              <Ionicons name="options-outline" size={14} color="#1858b8" />
-              <Text className="text-xs font-semibold text-slate-700">
+              <Ionicons name="options-outline" size={16} color="#1858b8" />
+              <Text className="text-sm font-semibold text-slate-700">
                 {filterSummary}
               </Text>
             </Pressable>
           </View>
-          <View className="flex-row items-center gap-2">
+          <View className="flex-row items-center gap-3">
             <Pressable
               onPress={() => void handlePrintShiftReport()}
               disabled={printingReport}
-              className={`flex-row items-center gap-1.5 rounded-full px-3 py-1.5 shadow-sm ${
+              className={`h-9 flex-row items-center gap-1.5 rounded-full px-4 shadow-sm ${
                 printingReport
                   ? "bg-emerald-500/60"
                   : "bg-emerald-600 active:bg-emerald-700"
@@ -770,18 +784,18 @@ export default function TransactionScreen() {
               {printingReport ? (
                 <ActivityIndicator size="small" color="#ffffff" />
               ) : (
-                <Ionicons name="print-outline" size={14} color="#ffffff" />
+                <Ionicons name="print-outline" size={16} color="#ffffff" />
               )}
-              <Text className="text-xs font-semibold text-white">
+              <Text className="text-sm font-semibold text-white">
                 Shift Report
               </Text>
             </Pressable>
             <Pressable
               onPress={() => router.push("/pos")}
-              className="flex-row items-center gap-1.5 rounded-full bg-brand-600 px-3 py-1.5 shadow-sm active:bg-brand-700"
+              className="h-9 flex-row items-center gap-1.5 rounded-full bg-brand-600 px-4 shadow-sm active:bg-brand-700"
             >
-              <Ionicons name="add" size={14} color="#ffffff" />
-              <Text className="text-xs font-semibold text-white">
+              <Ionicons name="add" size={16} color="#ffffff" />
+              <Text className="text-sm font-semibold text-white">
                 New Order
               </Text>
             </Pressable>
@@ -1112,11 +1126,7 @@ export default function TransactionScreen() {
                   }}
                   className="mt-3 flex-row items-center justify-center gap-2 rounded-xl bg-brand-50 px-3 py-2.5 active:bg-brand-100"
                 >
-                  <Ionicons
-                    name="calendar-outline"
-                    size={14}
-                    color="#1858b8"
-                  />
+                  <Ionicons name="calendar-outline" size={14} color="#1858b8" />
                   <Text className="text-xs font-semibold text-brand-700">
                     {scopeMode === "range" && activePreset === null
                       ? from === to

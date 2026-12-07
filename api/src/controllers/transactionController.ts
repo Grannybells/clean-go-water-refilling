@@ -5,6 +5,7 @@ import {
   deleteTransaction,
   editTransaction,
   findTransactionByDocno,
+  listDetailsInRange,
   listTransactionDetails,
   listTransactions,
   type CloseLineUpdate,
@@ -36,6 +37,38 @@ export const listTransactionsHandler = async (
 
   const transactions = await listTransactions(branchFilter);
   res.json({ transactions });
+};
+
+// GET /api/transactions/details?from=YYYY-MM-DD&to=YYYY-MM-DD
+// Line items for the shift report. Omit from/to for all dates.
+export const listDetailsHandler = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ message: 'Unauthorized' });
+    return;
+  }
+  const branchFilter =
+    req.user.role === 'owner' ? null : req.user.contract?.branch_id ?? null;
+  if (req.user.role !== 'owner' && !branchFilter) {
+    res.json({ details: [] });
+    return;
+  }
+
+  const from = typeof req.query.from === 'string' ? req.query.from : null;
+  const to = typeof req.query.to === 'string' ? req.query.to : null;
+  if ((from || to) && !(from && to && DATE_RE.test(from) && DATE_RE.test(to))) {
+    res.status(400).json({ message: 'from and to must both be YYYY-MM-DD' });
+    return;
+  }
+  if (from && to && from > to) {
+    res.status(400).json({ message: 'from must not be after to' });
+    return;
+  }
+
+  const details = await listDetailsInRange(branchFilter, from, to);
+  res.json({ details });
 };
 
 export const getTransactionHandler = async (

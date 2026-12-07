@@ -262,6 +262,7 @@ export default function PosScreen() {
         cashier: user ? `${user.first_name} ${user.last_name}`.trim() : null,
         customerName: snap.customer?.cus_name ?? null,
         customerCode: snap.customer?.cus_code ?? null,
+        customerAddress: snap.customer?.cus_address ?? null,
         mode: snap.mode,
         paymentLabel: paymentLabel(snap.payment, snap.payLater),
         payLater: snap.payLater,

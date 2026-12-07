@@ -5,6 +5,7 @@ import {
   deleteTransactionHandler,
   editTransactionHandler,
   getTransactionHandler,
+  listDetailsHandler,
   listTransactionsHandler,
 } from '../controllers/transactionController';
 import { authenticate, requireModule } from '../middleware/auth';
@@ -18,6 +19,12 @@ router.get(
   '/',
   requireModule('water.transaction.view'),
   asyncHandler(listTransactionsHandler)
+);
+// Must stay above '/:docno' so "details" is not read as a document number.
+router.get(
+  '/details',
+  requireModule('water.transaction.view'),
+  asyncHandler(listDetailsHandler)
 );
 router.get(
   '/:docno',
