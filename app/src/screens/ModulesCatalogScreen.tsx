@@ -12,6 +12,7 @@ import {
 import ModuleDescriptionModal from "@/components/ModuleDescriptionModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import { listModules, type ModuleEntry } from "@/lib/modulesCatalog";
 
 function groupByPage(entries: ModuleEntry[]): Record<string, ModuleEntry[]> {
@@ -71,6 +72,8 @@ export default function ModulesCatalogScreen() {
       setLoading(false);
     })();
   }, [load]);
+
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);

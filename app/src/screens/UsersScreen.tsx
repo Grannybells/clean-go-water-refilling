@@ -13,6 +13,7 @@ import {
 import UserRegistrationModal from "@/components/UserRegistrationModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import { listUsers } from "@/lib/users";
 import type { User } from "@/types/user";
 
@@ -63,6 +64,8 @@ export default function UsersScreen() {
       setLoading(false);
     })();
   }, [load]);
+
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);

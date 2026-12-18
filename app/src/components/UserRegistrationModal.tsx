@@ -14,6 +14,7 @@ import {
 
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { DEFAULT_USER_PASSWORD } from "@/lib/constants";
 import { listRoleOptions, type RoleOption } from "@/lib/roles";
 import { createUser } from "@/lib/users";
 import type { User, UserRole } from "@/types/user";
@@ -45,7 +46,7 @@ function isValidUrl(raw: string): boolean {
 
 const emptyForm = {
   email: "",
-  password: "",
+  password: DEFAULT_USER_PASSWORD,
   first_name: "",
   last_name: "",
   phone: "",
@@ -63,7 +64,8 @@ export default function UserRegistrationModal({
 }: Props) {
   const { user: me } = useAuth();
   const [form, setForm] = useState(emptyForm);
-  const [showPassword, setShowPassword] = useState(false);
+  // Shown by default so the admin can read out the default password.
+  const [showPassword, setShowPassword] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [roleOptions, setRoleOptions] = useState<RoleOption[]>([]);
@@ -72,7 +74,7 @@ export default function UserRegistrationModal({
     if (!visible) return;
     setForm(emptyForm);
     setError(null);
-    setShowPassword(false);
+    setShowPassword(true);
     void listRoleOptions()
       .then((opts) => {
         setRoleOptions(opts);
@@ -245,6 +247,10 @@ export default function UserRegistrationModal({
             {form.password.length > 0 && form.password.length < 6 ? (
               <Text className="mt-1 text-xs text-red-600">
                 Password must be at least 6 characters.
+              </Text>
+            ) : form.password === DEFAULT_USER_PASSWORD ? (
+              <Text className="mt-1 text-xs text-slate-500">
+                Default password. You can change it before creating the user.
               </Text>
             ) : null}
 

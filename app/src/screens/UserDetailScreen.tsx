@@ -18,6 +18,8 @@ import RoleChangeModal from "@/components/RoleChangeModal";
 import UserProfileEditModal from "@/components/UserProfileEditModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { DEFAULT_USER_PASSWORD } from "@/lib/constants";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import {
   deleteContract as deleteContractApi,
   listContracts,
@@ -28,6 +30,7 @@ import {
   getUser,
   grantUserModule,
   removeUserGroup,
+  resetUserPassword,
   revokeUserModule,
   type UserDetail,
 } from "@/lib/users";
@@ -96,6 +99,7 @@ export default function UserDetailScreen() {
   const isSelf = me?.id === userId;
   const canEditProfile = isSelf || hasModule("users.edit");
   const canChangeRole = me?.role === "owner" && !isSelf;
+  const canResetPassword = me?.role === "owner" && !isSelf;
   const canManagePerms = me?.role === "owner";
   const canManageContracts = me?.role === "owner" || me?.role === "admin";
 
@@ -105,6 +109,8 @@ export default function UserDetailScreen() {
   const [confirmRemoveGroup, setConfirmRemoveGroup] = useState<string | null>(null);
   const [mutating, setMutating] = useState(false);
   const [mutateError, setMutateError] = useState<string | null>(null);
+  const [confirmResetPassword, setConfirmResetPassword] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [contractsError, setContractsError] = useState<string | null>(null);
@@ -150,6 +156,8 @@ export default function UserDetailScreen() {
       setLoading(false);
     })();
   }, [userId, load]);
+
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -262,6 +270,21 @@ export default function UserDetailScreen() {
     }
   }
 
+  async function handleResetPassword() {
+    setMutateError(null);
+    setNotice(null);
+    try {
+      await resetUserPassword(userId);
+      setNotice(`Password reset to "${DEFAULT_USER_PASSWORD}".`);
+    } catch (err) {
+      setMutateError(
+        err instanceof ApiError ? err.message : "Could not reset password.",
+      );
+    } finally {
+      setConfirmResetPassword(false);
+    }
+  }
+
   return (
     <View className="flex-1 bg-brand-50">
       <View className="flex-row items-center border-b border-slate-100 bg-white px-4 py-3">
@@ -275,6 +298,16 @@ export default function UserDetailScreen() {
         <Text className="ml-2 flex-1 text-base font-semibold text-slate-900">
           User details
         </Text>
+        {data && canResetPassword ? (
+          <Pressable
+            onPress={() => setConfirmResetPassword(true)}
+            hitSlop={8}
+            accessibilityLabel="Reset password"
+            className="mr-1 h-9 w-9 items-center justify-center rounded-full active:bg-slate-100"
+          >
+            <Ionicons name="key-outline" size={20} color="#1858b8" />
+          </Pressable>
+        ) : null}
         {data && canChangeRole ? (
           <Pressable
             onPress={() => setRoleOpen(true)}
@@ -313,6 +346,18 @@ export default function UserDetailScreen() {
             <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
           }
         >
+          {notice ? (
+            <Pressable
+              onPress={() => setNotice(null)}
+              className="mb-3 flex-row items-center rounded-xl border border-emerald-200 bg-emerald-50 p-3"
+            >
+              <Ionicons name="checkmark-circle" size={18} color="#047857" />
+              <Text className="ml-2 flex-1 text-sm font-medium text-emerald-700">
+                {notice}
+              </Text>
+              <Ionicons name="close" size={16} color="#047857" />
+            </Pressable>
+          ) : null}
           <View className="items-center rounded-2xl bg-white p-6 shadow-sm">
             <View className="h-20 w-20 items-center justify-center rounded-full bg-brand-100">
               <Text className="text-2xl font-bold text-brand-700">
@@ -610,6 +655,15 @@ export default function UserDetailScreen() {
             excludeNames={data.modules.groups.map((g) => g.group_name)}
             onClose={() => setGroupPickerOpen(false)}
             onPick={handleAssignGroup}
+          />
+          <ConfirmDialog
+            visible={confirmResetPassword}
+            title="Reset password?"
+            message={`${data.user.email}'s password will be set to "${DEFAULT_USER_PASSWORD}". Their current password will stop working.`}
+            confirmLabel="Reset password"
+            destructive
+            onCancel={() => setConfirmResetPassword(false)}
+            onConfirm={handleResetPassword}
           />
           <ConfirmDialog
             visible={confirmRevoke !== null}

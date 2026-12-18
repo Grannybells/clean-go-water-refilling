@@ -5,6 +5,10 @@ import {
   listCustomersHandler,
   updateCustomerHandler,
 } from '../controllers/customerController';
+import {
+  listCustomerRatesHandler,
+  saveCustomerRatesHandler,
+} from '../controllers/customerRateController';
 import { authenticate, requireModule } from '../middleware/auth';
 import { asyncHandler } from '../middleware/asyncHandler';
 
@@ -19,6 +23,16 @@ router.patch(
   '/:cus_refno',
   requireModule('customer.edit'),
   asyncHandler(updateCustomerHandler)
+);
+router.get(
+  '/:cuscode/rates',
+  requireModule('customer.waterrate'),
+  asyncHandler(listCustomerRatesHandler)
+);
+router.patch(
+  '/:cuscode/rates',
+  requireModule('customer.waterrate'),
+  asyncHandler(saveCustomerRatesHandler)
 );
 
 export default router;

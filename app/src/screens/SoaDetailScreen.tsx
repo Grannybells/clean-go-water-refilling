@@ -11,6 +11,7 @@ import {
 } from "react-native";
 
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import { formatDate } from "@/lib/dates";
 import { formatPeso } from "@/lib/products";
 import {
@@ -77,6 +78,8 @@ export default function SoaDetailScreen() {
       setLoading(false);
     })();
   }, [load]);
+
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);

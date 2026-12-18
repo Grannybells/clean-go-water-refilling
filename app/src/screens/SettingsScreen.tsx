@@ -15,6 +15,7 @@ import BranchPickerModal from "@/components/BranchPickerModal";
 import UserPickerModal from "@/components/UserPickerModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import { getDeviceInfo, type DeviceInfo } from "@/lib/device";
 import {
   cacheSettings,
@@ -134,6 +135,18 @@ export default function SettingsScreen() {
       ]);
     })();
   }, [sync, loadBranches]);
+
+  // Coming back to this screen: re-sync settings and branches. Unsaved edits
+  // are only kept while you stay on the screen.
+  const refreshOnFocus = useCallback(async () => {
+    if (!device) return;
+    const [remote] = await Promise.all([sync(device), loadBranches()]);
+    if (remote) {
+      setSettings(remote);
+      setForm(initialForm(remote));
+    }
+  }, [device, sync, loadBranches]);
+  useRefreshOnFocus(refreshOnFocus);
 
   async function handleRefresh() {
     if (!device) return;

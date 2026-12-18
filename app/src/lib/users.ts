@@ -121,3 +121,19 @@ export async function removeUserGroup(
     `/api/users/${userId}/groups/${encodeURIComponent(groupName)}`,
   );
 }
+
+/** Owner-only: sets the user's password back to DEFAULT_USER_PASSWORD. */
+export async function resetUserPassword(id: number): Promise<void> {
+  await api.post(`/api/users/${id}/reset-password`);
+}
+
+/** Change the signed-in user's own password. */
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await api.post(`/api/users/me/password`, {
+    current_password: currentPassword,
+    new_password: newPassword,
+  });
+}

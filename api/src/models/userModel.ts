@@ -59,6 +59,14 @@ export const findUserByEmail = async (email: string): Promise<UserAuth | null> =
   return (rows[0] as UserAuth) ?? null;
 };
 
+export const findUserAuthById = async (id: number): Promise<UserAuth | null> => {
+  const [rows] = await pool.query<RowDataPacket>(
+    'SELECT TOP 1 id, email, password_hash, role, created_at, updated_at FROM users WHERE id = ?',
+    [id]
+  );
+  return (rows[0] as UserAuth) ?? null;
+};
+
 export const findPublicUserById = async (id: number): Promise<PublicUser | null> => {
   const [rows] = await pool.query<RowDataPacket>(
     `SELECT TOP 1
@@ -189,4 +197,15 @@ export const createUser = async (input: CreateUserInput): Promise<number> => {
   } finally {
     conn.release();
   }
+};
+
+export const updateUserPassword = async (
+  userId: number,
+  passwordHash: string
+): Promise<number> => {
+  const [result] = await pool.query<ResultSetHeader>(
+    'UPDATE users SET password_hash = ?, updated_at = SYSUTCDATETIME() WHERE id = ?',
+    [passwordHash, userId]
+  );
+  return result.affectedRows ?? 0;
 };

@@ -158,6 +158,13 @@ const MENU: MenuNode[] = [
       },
     ],
   },
+  {
+    kind: "leaf",
+    label: "Profile",
+    path: "/profile",
+    icon: "person-outline",
+    module: null,
+  },
 ];
 
 function activeRouteFromState(

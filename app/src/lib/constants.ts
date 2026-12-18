@@ -29,3 +29,7 @@ export const STORAGE_KEYS = {
   authModules: 'auth.modules',
   settings: 'settings',
 } as const;
+
+// Password pre-filled for new users and set by an owner's "Reset password".
+// Must match DEFAULT_USER_PASSWORD in api/src/controllers/userController.ts.
+export const DEFAULT_USER_PASSWORD = 'changeme123';

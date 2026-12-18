@@ -13,6 +13,7 @@ import {
 
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import {
   createRole,
   deleteRole,
@@ -64,6 +65,8 @@ export default function RolesScreen() {
       setLoading(false);
     })();
   }, [load]);
+
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);

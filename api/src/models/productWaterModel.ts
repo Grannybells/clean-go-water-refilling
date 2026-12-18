@@ -22,3 +22,4 @@ export const listWaterProducts = async (): Promise<WaterProduct[]> => {
   );
   return rows as WaterProduct[];
 };
+

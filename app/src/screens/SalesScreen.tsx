@@ -1,5 +1,4 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -15,6 +14,7 @@ import {
 import DatePickerModal from "@/components/DatePickerModal";
 import LineChart from "@/components/LineChart";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import {
   formatDate,
   formatDateTime,
@@ -76,11 +76,7 @@ export default function SalesScreen() {
     })();
   }, [load]);
 
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);

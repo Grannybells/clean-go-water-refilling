@@ -12,6 +12,7 @@ import {
 import BranchFormModal from "@/components/BranchFormModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import { listBranches } from "@/lib/branches";
 import type { Branch } from "@/types/branch";
 
@@ -48,6 +49,8 @@ export default function BranchesScreen() {
       setLoading(false);
     })();
   }, [load]);
+
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);

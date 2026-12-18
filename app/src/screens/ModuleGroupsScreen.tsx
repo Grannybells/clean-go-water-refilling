@@ -12,6 +12,7 @@ import {
 import GroupManageModal from "@/components/GroupManageModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import {
   listModuleGroups,
   type ModuleGroupDetail,
@@ -45,6 +46,8 @@ export default function ModuleGroupsScreen() {
       setLoading(false);
     })();
   }, [load]);
+
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);

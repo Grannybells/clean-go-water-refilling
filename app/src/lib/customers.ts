@@ -1,5 +1,10 @@
 import { api } from "./api";
-import type { Customer, CustomerType } from "@/types/customer";
+import type {
+  Customer,
+  CustomerRateInput,
+  CustomerRateRow,
+  CustomerType,
+} from "@/types/customer";
 
 export interface CreateCustomerInput {
   cus_name: string;
@@ -51,4 +56,25 @@ export async function updateCustomer(
     input,
   );
   return customer;
+}
+
+export async function getCustomerRates(
+  cuscode: string,
+): Promise<CustomerRateRow[]> {
+  const { rates } = await api.get<{ rates: CustomerRateRow[] }>(
+    `/api/customers/${encodeURIComponent(cuscode)}/rates`,
+  );
+  return rates;
+}
+
+/** Save changed rates; returns the customer's full, updated rate list. */
+export async function saveCustomerRates(
+  cuscode: string,
+  rates: CustomerRateInput[],
+): Promise<CustomerRateRow[]> {
+  const { rates: saved } = await api.patch<{ rates: CustomerRateRow[] }>(
+    `/api/customers/${encodeURIComponent(cuscode)}/rates`,
+    { rates },
+  );
+  return saved;
 }

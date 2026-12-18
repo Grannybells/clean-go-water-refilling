@@ -15,6 +15,7 @@ const crud = (page: string, label: string): ModuleDef[] => [
 export const MODULE_CATALOG: ModuleDef[] = [
   { module_name: 'home.view', page: 'home', action: 'view', description: 'View home screen' },
   ...crud('customer', 'customers'),
+  { module_name: 'customer.waterrate', page: 'customer', action: 'waterrate', description: 'Edit and modify water rate' },
   // Water-sales area — nested sub-pages
   ...crud('water.pos', 'POS transactions'),
   { module_name: 'water.pos.backdate', page: 'water.pos', action: 'backdate', description: 'Back-date POS transactions' },

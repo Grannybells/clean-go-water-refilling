@@ -13,6 +13,7 @@ import {
 import CustomerFormModal from "@/components/CustomerFormModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import { listCustomers } from "@/lib/customers";
 import type { Customer } from "@/types/customer";
 
@@ -54,6 +55,8 @@ export default function CustomersScreen() {
     })();
   }, [load]);
 
+  useRefreshOnFocus(load);
+
   async function handleRefresh() {
     setRefreshing(true);
     await load();
@@ -78,6 +81,21 @@ export default function CustomersScreen() {
       next[idx] = saved;
       return next;
     });
+    // The edit sheet stays open after saving: give it the saved record.
+    setEditing((cur) =>
+      cur && cur.cus_refno === saved.cus_refno ? saved : cur,
+    );
+  }
+
+  function handleRatesSaved(cuscode: string, rateCount: number) {
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.cus_code === cuscode ? { ...c, rate_count: rateCount } : c,
+      ),
+    );
+    setEditing((cur) =>
+      cur && cur.cus_code === cuscode ? { ...cur, rate_count: rateCount } : cur,
+    );
   }
 
   const visible = useMemo(() => {
@@ -235,6 +253,7 @@ export default function CustomersScreen() {
         customer={editing}
         onClose={() => setFormOpen(false)}
         onSaved={handleSaved}
+        onRatesSaved={handleRatesSaved}
       />
     </View>
   );

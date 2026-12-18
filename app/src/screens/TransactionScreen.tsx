@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router, useFocusEffect } from "expo-router";
+import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -16,14 +16,14 @@ import {
 import DatePickerModal from "@/components/DatePickerModal";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
+import { formatDate, formatDateTime, todayISODate } from "@/lib/dates";
 import {
-  formatDate,
-  formatDateTime,
-  monthStartISO,
-  shiftISODays,
-  todayISODate,
-} from "@/lib/dates";
-import { formatPeso, listWaterProducts, unitPriceFor } from "@/lib/products";
+  formatPeso,
+  listCustomerRates,
+  listWaterProducts,
+  unitPriceFor,
+} from "@/lib/products";
 import { printShiftReport } from "@/lib/printer";
 import type { ShiftReportItem, ShiftReportSection } from "@/lib/receipt";
 import {
@@ -39,7 +39,7 @@ import {
   type TxnHeader,
   type TxnWithDetails,
 } from "@/lib/transaction";
-import type { WaterProduct } from "@/types/product";
+import type { CustomerRateMap, WaterProduct } from "@/types/product";
 import {
   BALANCE_LABEL,
   COLS,
@@ -50,7 +50,6 @@ import {
 } from "@/lib/txnDisplay";
 
 type CloseLineRow = TxnDetail & { pickupInput: string };
-type PresetKey = "today" | "7d" | "30d" | "month" | "all";
 
 type EditLineRow = EditLineInput & { label: string };
 
@@ -67,10 +66,8 @@ export default function TransactionScreen() {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"ALL" | "WI" | "PU" | "DL">("ALL");
   const [search, setSearch] = useState("");
-  const [scopeMode, setScopeMode] = useState<"range" | "all">("range");
-  const [from, setFrom] = useState<string>(todayISODate());
-  const [to, setTo] = useState<string>(todayISODate());
-  const [rangePickerOpen, setRangePickerOpen] = useState(false);
+  const [date, setDate] = useState<string>(todayISODate());
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [selected, setSelected] = useState<TxnWithDetails | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -103,9 +100,10 @@ export default function TransactionScreen() {
   const [productPickerOpen, setProductPickerOpen] = useState(false);
   const [printingReport, setPrintingReport] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [products, setProducts] = useState<WaterProduct[]>([]);
   const [productsLoading, setProductsLoading] = useState(false);
+  // Special prices (customerRate) for the customer of the txn being edited.
+  const [editRates, setEditRates] = useState<CustomerRateMap>({});
 
   function openCloseModal(mode: "pickup" | "delivery") {
     if (!selected) return;
@@ -246,9 +244,9 @@ export default function TransactionScreen() {
       if (!p) return null;
       const mode =
         type === "DL" ? "delivery" : type === "PU" ? "pickup" : "walkin";
-      return unitPriceFor(p, mode, qty);
+      return unitPriceFor(p, mode, qty, editRates);
     },
-    [products],
+    [products, editRates],
   );
 
   const pickerProducts = useMemo(() => {
@@ -311,6 +309,13 @@ export default function TransactionScreen() {
     setEditError(null);
     setEditOpen(true);
     void ensureProductsLoaded();
+    setEditRates({});
+    const cuscode = header.wth_cuscode;
+    if (cuscode) {
+      listCustomerRates(cuscode)
+        .then(setEditRates)
+        .catch(() => setEditRates({}));
+    }
   }
 
   useEffect(() => {
@@ -474,11 +479,7 @@ export default function TransactionScreen() {
     })();
   }, [load]);
 
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -488,18 +489,15 @@ export default function TransactionScreen() {
 
   const inRange = useCallback(
     (row: TxnHeader): boolean => {
-      if (scopeMode === "all") return true;
-      const today = todayISODate();
-      // Default "Today" preset = live working list → filter by wth_datecreated
-      // so entries created today surface regardless of their business date.
-      // Any wider preset or custom range → filter by wth_date (business date).
-      const useDateCreated = from === today && to === today;
+      // "Today" = live working list → filter by wth_datecreated so entries
+      // created today surface regardless of their business date.
+      // A selected past date → filter by wth_date (business date).
+      const useDateCreated = date === todayISODate();
       const iso = useDateCreated ? row.wth_datecreated : row.wth_date;
       if (!iso) return false;
-      const d = String(iso).slice(0, 10);
-      return d >= from && d <= to;
+      return String(iso).slice(0, 10) === date;
     },
-    [scopeMode, from, to],
+    [date],
   );
 
   const rangedRows = useMemo(
@@ -577,17 +575,7 @@ export default function TransactionScreen() {
     [rangedRows, filter, matchesSearch],
   );
 
-  const activePreset = useMemo((): PresetKey | null => {
-    if (scopeMode === "all") return "all";
-    const today = todayISODate();
-    if (from === today && to === today) return "today";
-    if (to === today) {
-      if (from === shiftISODays(today, -6)) return "7d";
-      if (from === shiftISODays(today, -29)) return "30d";
-      if (from === monthStartISO()) return "month";
-    }
-    return null;
-  }, [scopeMode, from, to]);
+  const isToday = date === todayISODate();
 
   async function openDetail(docno: string) {
     setDetailError(null);
@@ -608,58 +596,14 @@ export default function TransactionScreen() {
     }
   }
 
-  function applyPreset(preset: "today" | "7d" | "30d" | "month" | "all") {
-    if (preset === "all") {
-      setScopeMode("all");
-      return;
-    }
-    setScopeMode("range");
-    const today = todayISODate();
-    if (preset === "today") {
-      setFrom(today);
-      setTo(today);
-    } else if (preset === "7d") {
-      setFrom(shiftISODays(today, -6));
-      setTo(today);
-    } else if (preset === "30d") {
-      setFrom(shiftISODays(today, -29));
-      setTo(today);
-    } else {
-      setFrom(monthStartISO());
-      setTo(today);
-    }
-  }
-
-  const filterSummary = useMemo(() => {
-    const typeLabel = filter === "ALL" ? "All" : TYPE_LABEL[filter];
-    const dateLabel =
-      scopeMode === "all"
-        ? "All time"
-        : activePreset === "today"
-          ? "Today"
-          : activePreset === "7d"
-            ? "7d"
-            : activePreset === "30d"
-              ? "30d"
-              : activePreset === "month"
-                ? "Month"
-                : from === to
-                  ? formatDate(from)
-                  : `${formatDate(from)} — ${formatDate(to)}`;
-    return `${typeLabel} · ${dateLabel}`;
-  }, [filter, scopeMode, activePreset, from, to]);
-
   async function handlePrintShiftReport() {
     if (printingReport) return;
     setPrintingReport(true);
     setReportError(null);
     try {
-      // Report covers exactly what the list shows: same date range, type
-      // filter and search, with the same summary totals as the screen.
-      const details =
-        scopeMode === "all"
-          ? await listTransactionDetailsInRange()
-          : await listTransactionDetailsInRange(from, to);
+      // Report covers exactly what the list shows: same date, type filter
+      // and search, with the same summary totals as the screen.
+      const details = await listTransactionDetailsInRange(date, date);
       const byDocno = new Map(visible.map((r) => [r.wth_docno, r]));
 
       // Closed & paid orders go under their type; closed & unpaid only under
@@ -705,12 +649,7 @@ export default function TransactionScreen() {
         ),
       }));
 
-      const dateLabel =
-        scopeMode === "all"
-          ? "All time"
-          : from === to
-            ? from
-            : `${from} to ${to}`;
+      const dateLabel = date;
       const filterParts: string[] = [];
       if (filter !== "ALL") filterParts.push(TYPE_LABEL[filter]);
       if (normalizedSearch) filterParts.push(`"${search.trim()}"`);
@@ -745,33 +684,76 @@ export default function TransactionScreen() {
     <View className="flex-1 bg-brand-50">
       <View className="border-b border-slate-200 bg-white px-4 py-3">
         <View className="flex-row items-center justify-between gap-3">
-          <View className="flex-1 flex-row items-center gap-3">
-            <View className="max-w-md flex-1 flex-row items-center rounded-full border border-slate-300 bg-white px-3.5">
+          <View className="flex-1 flex-row flex-wrap items-center gap-2">
+            <View className="h-9 w-64 flex-row items-center rounded-full border border-slate-300 bg-white px-3.5">
               <Ionicons name="search" size={16} color="#94a3b8" />
               <TextInput
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search customer or doc #"
                 placeholderTextColor="#94a3b8"
-                className="ml-2 h-9 flex-1 text-sm text-slate-800"
+                className="ml-2 h-9 flex-1 py-0 text-sm text-slate-800"
               />
               {search ? (
                 <Pressable onPress={() => setSearch("")} hitSlop={10}>
-                  <Ionicons name="close-circle" size={18} color="#94a3b8" />
+                  <Ionicons name="close-circle" size={16} color="#94a3b8" />
                 </Pressable>
               ) : null}
             </View>
-            <Pressable
-              onPress={() => setFiltersOpen(true)}
-              className="h-9 flex-row items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 active:bg-slate-100"
-            >
-              <Ionicons name="options-outline" size={16} color="#1858b8" />
-              <Text className="text-sm font-semibold text-slate-700">
-                {filterSummary}
-              </Text>
-            </Pressable>
+
+            <View className="flex-row items-center gap-2">
+              {(["ALL", "WI", "PU", "DL"] as const).map((k) => {
+                const active = filter === k;
+                return (
+                  <Pressable
+                    key={k}
+                    onPress={() => setFilter(k)}
+                    className={`h-9 justify-center rounded-full border px-4 ${
+                      active
+                        ? "border-brand-600 bg-brand-600"
+                        : "border-slate-300 bg-white active:bg-slate-100"
+                    }`}
+                  >
+                    <Text
+                      className={`text-sm font-semibold ${
+                        active ? "text-white" : "text-slate-700"
+                      }`}
+                    >
+                      {k === "ALL" ? "All" : TYPE_LABEL[k]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* One date chip: shows Today or the picked date. Only users
+                  with backdate access can tap it to pick another day. */}
+              <Pressable
+                disabled={!canBackdate}
+                onPress={() => setDatePickerOpen(true)}
+                className={`h-9 flex-row items-center gap-1.5 rounded-full px-4 ${
+                  isToday
+                    ? "bg-brand-100 active:opacity-80"
+                    : "bg-amber-100 active:bg-amber-200"
+                }`}
+              >
+                <Text
+                  className={`text-sm font-semibold ${
+                    isToday ? "text-brand-700" : "text-amber-800"
+                  }`}
+                >
+                  {isToday ? "Today" : formatDate(date)}
+                </Text>
+                {canBackdate ? (
+                  <Ionicons
+                    name="chevron-down"
+                    size={14}
+                    color={isToday ? "#1858b8" : "#b45309"}
+                  />
+                ) : null}
+              </Pressable>
           </View>
-          <View className="flex-row items-center gap-3">
+          <View className="flex-row items-center gap-2">
             <Pressable
               onPress={() => void handlePrintShiftReport()}
               disabled={printingReport}
@@ -1022,133 +1004,13 @@ export default function TransactionScreen() {
       </View>
 
       <DatePickerModal
-        visible={rangePickerOpen}
-        mode="range"
-        rangeValue={{ from, to }}
-        title="Date range"
+        visible={datePickerOpen}
+        value={date}
+        title="Select date"
         maxDate={todayISODate()}
-        onClose={() => setRangePickerOpen(false)}
-        onSelectRange={({ from: f, to: t }) => {
-          setFrom(f);
-          setTo(t);
-          setScopeMode("range");
-        }}
+        onClose={() => setDatePickerOpen(false)}
+        onSelect={(d) => setDate(d)}
       />
-
-      <Modal
-        visible={filtersOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setFiltersOpen(false)}
-      >
-        <View className="flex-1 items-center justify-center bg-black/50 px-6">
-          <View className="w-full max-w-md rounded-2xl bg-white p-5 shadow">
-            <View className="flex-row items-center justify-between">
-              <Text className="text-lg font-bold text-slate-900">Filters</Text>
-              <Pressable
-                onPress={() => setFiltersOpen(false)}
-                hitSlop={10}
-                className="h-9 w-9 items-center justify-center rounded-full active:bg-slate-100"
-              >
-                <Ionicons name="close" size={20} color="#475569" />
-              </Pressable>
-            </View>
-
-            <Text className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Type
-            </Text>
-            <View className="flex-row flex-wrap gap-2">
-              {(["ALL", "WI", "PU", "DL"] as const).map((k) => {
-                const active = filter === k;
-                return (
-                  <Pressable
-                    key={k}
-                    onPress={() => setFilter(k)}
-                    className={`rounded-full px-3 py-1.5 ${
-                      active
-                        ? "bg-brand-600"
-                        : "border border-slate-200 bg-white active:bg-slate-100"
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-semibold ${
-                        active ? "text-white" : "text-slate-700"
-                      }`}
-                    >
-                      {k === "ALL" ? "All" : TYPE_LABEL[k]}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {canBackdate ? (
-              <>
-                <Text className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Date
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  {(
-                    [
-                      ["today", "Today"],
-                      ["7d", "7d"],
-                      ["30d", "30d"],
-                      ["month", "Month"],
-                      ["all", "All time"],
-                    ] as const
-                  ).map(([key, label]) => {
-                    const active = activePreset === key;
-                    return (
-                      <Pressable
-                        key={key}
-                        onPress={() => applyPreset(key)}
-                        className={`rounded-full px-3 py-1.5 ${
-                          active
-                            ? "bg-brand-100 active:bg-brand-200"
-                            : "bg-slate-100 active:bg-slate-200"
-                        }`}
-                      >
-                        <Text
-                          className={`text-xs font-semibold ${
-                            active ? "text-brand-700" : "text-slate-600"
-                          }`}
-                        >
-                          {label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <Pressable
-                  onPress={() => {
-                    setFiltersOpen(false);
-                    setRangePickerOpen(true);
-                  }}
-                  className="mt-3 flex-row items-center justify-center gap-2 rounded-xl bg-brand-50 px-3 py-2.5 active:bg-brand-100"
-                >
-                  <Ionicons name="calendar-outline" size={14} color="#1858b8" />
-                  <Text className="text-xs font-semibold text-brand-700">
-                    {scopeMode === "range" && activePreset === null
-                      ? from === to
-                        ? formatDate(from)
-                        : `${formatDate(from)} — ${formatDate(to)}`
-                      : "Custom range"}
-                  </Text>
-                </Pressable>
-              </>
-            ) : null}
-
-            <Pressable
-              onPress={() => setFiltersOpen(false)}
-              className="mt-5 rounded-xl bg-brand-600 px-4 py-3 active:bg-brand-700"
-            >
-              <Text className="text-center text-sm font-semibold text-white">
-                Done
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
 
       <Modal
         visible={selected !== null}

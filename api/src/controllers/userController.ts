@@ -3,10 +3,12 @@ import bcrypt from 'bcryptjs';
 import {
   createUser,
   findPublicUserById,
+  findUserAuthById,
   findUserByEmail,
   listUsers,
   roleExists,
   updateUserDetails,
+  updateUserPassword,
   UpdateUserDetailsInput,
 } from '../models/userModel';
 import {
@@ -25,6 +27,9 @@ import {
 } from '../models/moduleModel';
 import { ROLE_TO_DEFAULT_GROUP } from '../config/modules';
 import { getEffectiveModules } from '../services/permissions';
+
+/** Password set by an owner's "Reset password" action. */
+export const DEFAULT_USER_PASSWORD = 'changeme123';
 
 const parseUserId = (raw: string): number | null => {
   const n = Number(raw);
@@ -414,4 +419,80 @@ export const removeGroupHandler = async (req: Request, res: Response): Promise<v
     return;
   }
   res.status(200).json({ message: 'Group removed', requires_relogin: true });
+};
+
+export const resetUserPasswordHandler = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ message: 'Unauthorized' });
+    return;
+  }
+  const id = parseUserId(req.params.id);
+  if (id === null) {
+    res.status(400).json({ message: 'id must be a positive integer' });
+    return;
+  }
+  if (id === req.user.id) {
+    res.status(400).json({ message: 'You cannot reset your own password' });
+    return;
+  }
+  const target = await findPublicUserById(id);
+  if (!target) {
+    res.status(404).json({ message: 'User not found' });
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(DEFAULT_USER_PASSWORD, 10);
+  await updateUserPassword(id, passwordHash);
+  res.json({ message: 'Password reset to the default password' });
+};
+
+const MIN_PASSWORD = 6;
+const MAX_PASSWORD = 128;
+
+/** Self-service: change your own password (requires the current one). */
+export const changeMyPassword = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ message: 'Unauthorized' });
+    return;
+  }
+  const { current_password, new_password } = (req.body ?? {}) as {
+    current_password?: unknown;
+    new_password?: unknown;
+  };
+  if (typeof current_password !== 'string' || !current_password) {
+    res.status(400).json({ message: 'current_password is required' });
+    return;
+  }
+  if (
+    typeof new_password !== 'string' ||
+    new_password.length < MIN_PASSWORD ||
+    new_password.length > MAX_PASSWORD
+  ) {
+    res.status(400).json({
+      message: `New password must be ${MIN_PASSWORD}-${MAX_PASSWORD} characters`,
+    });
+    return;
+  }
+  if (new_password === current_password) {
+    res.status(400).json({ message: 'New password must be different from the current one' });
+    return;
+  }
+
+  const auth = await findUserAuthById(req.user.id);
+  if (!auth) {
+    res.status(404).json({ message: 'User not found' });
+    return;
+  }
+  // 400 (not 401) so the app does not treat a typo as an expired session.
+  if (!(await bcrypt.compare(current_password, auth.password_hash))) {
+    res.status(400).json({ message: 'Current password is incorrect' });
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(new_password, 10);
+  await updateUserPassword(req.user.id, passwordHash);
+  res.json({ message: 'Password changed' });
 };

@@ -41,7 +41,9 @@ function toISO(year: number, month: number, day: number): string {
   return `${year}-${pad(month + 1)}-${pad(day)}`;
 }
 
-function parseISO(iso: string | null): { y: number; m: number; d: number } | null {
+function parseISO(
+  iso: string | null,
+): { y: number; m: number; d: number } | null {
   if (!iso) return null;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!match) return null;
@@ -72,7 +74,7 @@ export default function DatePickerModal({
 }: Props) {
   const isRange = pickerMode === "range";
   const today = new Date();
-  const seed = isRange ? rangeValue?.from ?? null : value;
+  const seed = isRange ? (rangeValue?.from ?? null) : value;
   const parsed = parseISO(seed);
   const [viewYear, setViewYear] = useState(parsed?.y ?? today.getFullYear());
   const [viewMonth, setViewMonth] = useState(parsed?.m ?? today.getMonth());
@@ -88,7 +90,7 @@ export default function DatePickerModal({
 
   useEffect(() => {
     if (!visible) return;
-    const seedISO = isRange ? rangeValue?.from ?? null : value;
+    const seedISO = isRange ? (rangeValue?.from ?? null) : value;
     const p = parseISO(seedISO);
     const y = p?.y ?? today.getFullYear();
     if (p) {
@@ -174,7 +176,11 @@ export default function DatePickerModal({
     onClose();
   }
 
-  const todayISO = toISO(today.getFullYear(), today.getMonth(), today.getDate());
+  const todayISO = toISO(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate(),
+  );
 
   return (
     <Modal
@@ -306,73 +312,85 @@ export default function DatePickerModal({
               </View>
 
               <View>
-                {Array.from({ length: Math.ceil(cells.length / 7) }, (_, rowIdx) => (
-                  <View key={rowIdx} className="flex-row">
-                    {cells.slice(rowIdx * 7, rowIdx * 7 + 7).map((cell, colIdx) => {
-                      if (!cell) {
-                        return (
-                          <View
-                            key={`e-${rowIdx}-${colIdx}`}
-                            className="aspect-square flex-1 p-1"
-                          />
-                        );
-                      }
-                      const isRangeStart = isRange && rangeFrom === cell.iso;
-                      const isRangeEnd = isRange && rangeTo === cell.iso;
-                      const inBetween =
-                        isRange &&
-                        rangeFrom !== null &&
-                        rangeTo !== null &&
-                        cell.iso > rangeFrom &&
-                        cell.iso < rangeTo;
-                      const isEndpoint = isRangeStart || isRangeEnd;
-                      const isSelected = !isRange && selected === cell.iso;
-                      const isToday = todayISO === cell.iso;
-                      const disabled =
-                        (minDate !== null && cell.iso < minDate) ||
-                        (maxDate !== null && cell.iso > maxDate);
-                      const highlight = isSelected || isEndpoint;
-                      return (
-                        <View
-                          key={cell.iso}
-                          className={`aspect-square flex-1 ${
-                            inBetween ? "bg-brand-100" : ""
-                          } ${
-                            isRangeStart && rangeTo ? "rounded-l-full bg-brand-100" : ""
-                          } ${
-                            isRangeEnd && rangeFrom ? "rounded-r-full bg-brand-100" : ""
-                          }`}
-                        >
-                          <View className="flex-1 p-1">
-                            <Pressable
-                              onPress={() => !disabled && handleDayPress(cell.iso)}
-                              disabled={disabled}
-                              className={`flex-1 items-center justify-center rounded-full ${
-                                highlight
-                                  ? "bg-brand-600"
-                                  : isToday
-                                    ? "border border-brand-300 bg-brand-50"
-                                    : "active:bg-slate-100"
-                              } ${disabled ? "opacity-30" : ""}`}
+                {Array.from(
+                  { length: Math.ceil(cells.length / 7) },
+                  (_, rowIdx) => (
+                    <View key={rowIdx} className="flex-row">
+                      {cells
+                        .slice(rowIdx * 7, rowIdx * 7 + 7)
+                        .map((cell, colIdx) => {
+                          if (!cell) {
+                            return (
+                              <View
+                                key={`e-${rowIdx}-${colIdx}`}
+                                className="aspect-square flex-1 p-1"
+                              />
+                            );
+                          }
+                          const isRangeStart =
+                            isRange && rangeFrom === cell.iso;
+                          const isRangeEnd = isRange && rangeTo === cell.iso;
+                          const inBetween =
+                            isRange &&
+                            rangeFrom !== null &&
+                            rangeTo !== null &&
+                            cell.iso > rangeFrom &&
+                            cell.iso < rangeTo;
+                          const isEndpoint = isRangeStart || isRangeEnd;
+                          const isSelected = !isRange && selected === cell.iso;
+                          const isToday = todayISO === cell.iso;
+                          const disabled =
+                            (minDate !== null && cell.iso < minDate) ||
+                            (maxDate !== null && cell.iso > maxDate);
+                          const highlight = isSelected || isEndpoint;
+                          return (
+                            <View
+                              key={cell.iso}
+                              className={`aspect-square flex-1 ${
+                                inBetween ? "bg-brand-100" : ""
+                              } ${
+                                isRangeStart && rangeTo
+                                  ? "rounded-l-full bg-brand-100"
+                                  : ""
+                              } ${
+                                isRangeEnd && rangeFrom
+                                  ? "rounded-r-full bg-brand-100"
+                                  : ""
+                              }`}
                             >
-                              <Text
-                                className={`text-sm ${
-                                  highlight
-                                    ? "font-semibold text-white"
-                                    : isToday
-                                      ? "font-semibold text-brand-700"
-                                      : "text-slate-800"
-                                }`}
-                              >
-                                {cell.day}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                      );
-                    })}
-                  </View>
-                ))}
+                              <View className="flex-1 p-1">
+                                <Pressable
+                                  onPress={() =>
+                                    !disabled && handleDayPress(cell.iso)
+                                  }
+                                  disabled={disabled}
+                                  className={`flex-1 items-center justify-center rounded-full ${
+                                    highlight
+                                      ? "bg-brand-600"
+                                      : isToday
+                                        ? "border border-brand-300 bg-brand-50"
+                                        : "active:bg-slate-100"
+                                  } ${disabled ? "opacity-30" : ""}`}
+                                >
+                                  <Text
+                                    className={`text-sm ${
+                                      highlight
+                                        ? "font-semibold text-white"
+                                        : isToday
+                                          ? "font-semibold text-brand-700"
+                                          : "text-slate-800"
+                                    }`}
+                                  >
+                                    {cell.day}
+                                  </Text>
+                                </Pressable>
+                              </View>
+                            </View>
+                          );
+                        })}
+                    </View>
+                  ),
+                )}
               </View>
             </>
           )}

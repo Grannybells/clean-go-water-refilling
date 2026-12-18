@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   addGroupHandler,
+  changeMyPassword,
   changeUserRole,
   createUserByAdmin,
   getMe,
@@ -8,6 +9,7 @@ import {
   getUsers,
   grantModuleHandler,
   removeGroupHandler,
+  resetUserPasswordHandler,
   revokeModuleHandler,
   updateMe,
   updateUserByIdHandler,
@@ -20,6 +22,7 @@ const router = Router();
 // Self-service — any authenticated user
 router.get('/me', authenticate, asyncHandler(getMe));
 router.patch('/me', authenticate, asyncHandler(updateMe));
+router.post('/me/password', authenticate, asyncHandler(changeMyPassword));
 
 // Read — any user with users.view (owner gets it via `*`)
 router.get('/', authenticate, requireModule('users.view'), asyncHandler(getUsers));
@@ -33,6 +36,7 @@ const ownerOnly = [authenticate, authorize('owner')] as const;
 
 router.post('/', ...ownerOnly, asyncHandler(createUserByAdmin));
 router.patch('/:id/role', ...ownerOnly, asyncHandler(changeUserRole));
+router.post('/:id/reset-password', ...ownerOnly, asyncHandler(resetUserPasswordHandler));
 router.post('/:id/modules', ...ownerOnly, asyncHandler(grantModuleHandler));
 router.delete('/:id/modules/:moduleName', ...ownerOnly, asyncHandler(revokeModuleHandler));
 router.post('/:id/groups', ...ownerOnly, asyncHandler(addGroupHandler));

@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -16,18 +16,31 @@ import {
 
 import CustomTextInput from "@/components/CustomKeyboard/CustomTextInput";
 import CustomerFormModal from "@/components/CustomerFormModal";
+import PosDateTime from "@/components/PosDateTime";
 import PrinterSetupModal from "@/components/PrinterSetupModal";
 import { useTransactionDate } from "@/context/TransactionDateContext";
 import { formatDate } from "@/lib/dates";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import { listCustomers } from "@/lib/customers";
-import { formatPeso, listWaterProducts, unitPriceFor } from "@/lib/products";
+import {
+  customerRateFor,
+  formatPeso,
+  listCustomerRates,
+  listWaterProducts,
+  unitPriceFor,
+} from "@/lib/products";
 import { getCachedSettings } from "@/lib/settings";
 import { createTransaction } from "@/lib/pos";
 import { printReceipt } from "@/lib/printer";
 import type { Customer } from "@/types/customer";
-import type { CartLine, Fulfillment, WaterProduct } from "@/types/product";
+import type {
+  CartLine,
+  CustomerRateMap,
+  Fulfillment,
+  WaterProduct,
+} from "@/types/product";
 import type { Settings } from "@/types/settings";
 
 const CONTTYPE_LABELS: Record<string, string> = {
@@ -77,6 +90,12 @@ export default function PosScreen() {
   const [cart, setCart] = useState<Record<string, CartLine>>({});
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customer, setCustomer] = useState<Customer | null>(null);
+  // Special prices (customerRate) by wr_code, tagged with the customer
+  // they were fetched for so a previous customer's rates never apply.
+  const [loadedRates, setLoadedRates] = useState<{
+    cuscode: string;
+    rates: CustomerRateMap;
+  } | null>(null);
   const [custQuery, setCustQuery] = useState("");
   const [custFormOpen, setCustFormOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -166,6 +185,60 @@ export default function PosScreen() {
     };
   }, []);
 
+  const selectedCusCode = customer?.cus_code ?? null;
+  const ratesReady =
+    selectedCusCode === null || loadedRates?.cuscode === selectedCusCode;
+  const customerRates = useMemo<CustomerRateMap>(
+    () =>
+      selectedCusCode !== null && loadedRates?.cuscode === selectedCusCode
+        ? loadedRates.rates
+        : {},
+    [selectedCusCode, loadedRates],
+  );
+
+  const loadCustomerRates = useCallback(
+    async (cuscode: string | null, isCancelled: () => boolean = () => false) => {
+      if (!cuscode) return;
+      let rates: CustomerRateMap = {};
+      try {
+        rates = await listCustomerRates(cuscode);
+      } catch {
+        // Fall back to standard pricing if rates can't be fetched.
+      }
+      if (!isCancelled()) setLoadedRates({ cuscode, rates });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!selectedCusCode) return;
+    let cancelled = false;
+    listCustomerRates(selectedCusCode)
+      .catch((): CustomerRateMap => ({}))
+      .then((rates) => {
+        if (!cancelled) setLoadedRates({ cuscode: selectedCusCode, rates });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCusCode]);
+
+  // Coming back to POS: refresh products, customers and device settings.
+  // On failure keep what's on screen (don't wipe the customer list mid-sale).
+  const refreshOnFocus = useCallback(async () => {
+    await Promise.all([
+      load(),
+      listCustomers({ allBranches: true })
+        .then(setCustomers)
+        .catch(() => {}),
+      getCachedSettings()
+        .then(setDeviceSettings)
+        .catch(() => {}),
+      loadCustomerRates(selectedCusCode),
+    ]);
+  }, [load, loadCustomerRates, selectedCusCode]);
+  useRefreshOnFocus(refreshOnFocus);
+
   function openCheckout() {
     setPayment(null);
     setPayLater(false);
@@ -198,7 +271,7 @@ export default function PosScreen() {
     const snapshotLines = lines.map((l) => ({
       product: l.product,
       qty: l.qty,
-      unit: unitPriceFor(l.product, mode, l.qty),
+      unit: unitPriceFor(l.product, mode, l.qty, customerRates),
     }));
     try {
       const canMarkClosed =
@@ -353,6 +426,24 @@ export default function PosScreen() {
     setCart({});
   }
 
+  // Leaving POS discards the order in progress: empty the cart and reset the
+  // checkout inputs so the next visit starts clean.
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        setCart({});
+        setQtyProduct(null);
+        setQtyInput("");
+        setCheckoutOpen(false);
+        setPayment(null);
+        setPayLater(false);
+        setMarkClosed(false);
+        setTendered("");
+        setSubmitError(null);
+      };
+    }, []),
+  );
+
   const lines = useMemo(() => Object.values(cart), [cart]);
 
   const sections = useMemo(() => {
@@ -398,17 +489,19 @@ export default function PosScreen() {
     let subtotal = 0;
     let itemCount = 0;
     for (const line of lines) {
-      subtotal += unitPriceFor(line.product, mode, line.qty) * line.qty;
+      subtotal +=
+        unitPriceFor(line.product, mode, line.qty, customerRates) * line.qty;
       itemCount += line.qty;
     }
     return { subtotal, itemCount };
-  }, [lines, mode]);
+  }, [lines, mode, customerRates]);
 
   const tenderedNum = Number(tendered.replace(/,/g, "")) || 0;
   const change = tenderedNum - totals.subtotal;
   const needsCustomer = mode !== "walkin" || payLater;
   const canConfirm =
     lines.length > 0 &&
+    ratesReady &&
     (!needsCustomer || customer !== null) &&
     (payLater
       ? true
@@ -431,8 +524,8 @@ export default function PosScreen() {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{
-            paddingHorizontal: 12,
-            paddingVertical: 8,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
             gap: 8,
             alignItems: "center",
           }}
@@ -441,14 +534,14 @@ export default function PosScreen() {
         >
           <Pressable
             onPress={() => setFilter(null)}
-            className={`rounded-full px-3 py-1.5 ${
+            className={`h-9 justify-center rounded-full border px-4 ${
               filter === null
-                ? "bg-brand-600"
-                : "border border-slate-200 bg-white active:bg-slate-100"
+                ? "border-brand-600 bg-brand-600"
+                : "border-slate-300 bg-white active:bg-slate-100"
             }`}
           >
             <Text
-              className={`text-xs font-semibold ${
+              className={`text-sm font-semibold ${
                 filter === null ? "text-white" : "text-slate-700"
               }`}
             >
@@ -461,14 +554,14 @@ export default function PosScreen() {
               <Pressable
                 key={s.title}
                 onPress={() => setFilter(active ? null : s.title)}
-                className={`rounded-full px-3 py-1.5 ${
+                className={`h-9 justify-center rounded-full border px-4 ${
                   active
-                    ? "bg-brand-600"
-                    : "border border-slate-200 bg-white active:bg-slate-100"
+                    ? "border-brand-600 bg-brand-600"
+                    : "border-slate-300 bg-white active:bg-slate-100"
                 }`}
               >
                 <Text
-                  className={`text-xs font-semibold ${
+                  className={`text-sm font-semibold ${
                     active ? "text-white" : "text-slate-700"
                   }`}
                 >
@@ -519,7 +612,11 @@ export default function PosScreen() {
               {row.map((item) => {
                 const unavailable =
                   mode === "delivery" && item.wr_del_uprice === null;
-                const unit = Number(unitPriceFor(item, mode, 1));
+                const unit = Number(
+                  unitPriceFor(item, mode, 1, customerRates),
+                );
+                const hasRate =
+                  customerRateFor(item, mode, customerRates) !== null;
                 const volUnit =
                   mode === "walkin"
                     ? item.wr_vol_pup_uprice
@@ -556,9 +653,16 @@ export default function PosScreen() {
                         >
                           {item.wr_code}
                         </Text>
-                        {item.wr_vol_minqty &&
-                        volUnit !== null &&
-                        !unavailable ? (
+                        {hasRate && !unavailable ? (
+                          <Text
+                            className="text-xs font-semibold text-emerald-700"
+                            numberOfLines={1}
+                          >
+                            Customer rate
+                          </Text>
+                        ) : item.wr_vol_minqty &&
+                          volUnit !== null &&
+                          !unavailable ? (
                           <Text
                             className="text-xs text-slate-500"
                             numberOfLines={1}
@@ -604,6 +708,7 @@ export default function PosScreen() {
 
       {/* Right: orders panel */}
       <View style={{ width: cartWidthPct }} className="bg-white">
+        <PosDateTime />
         <View className="border-b border-slate-200 px-4 py-3">
           <Text className="text-xs font-semibold uppercase text-slate-500">
             Customer
@@ -788,9 +893,19 @@ export default function PosScreen() {
             >
               {lines.map((line) => {
                 const key = cartKey(line.product);
-                const unit = unitPriceFor(line.product, mode, line.qty);
+                const unit = unitPriceFor(
+                  line.product,
+                  mode,
+                  line.qty,
+                  customerRates,
+                );
                 const lineTotal = unit * line.qty;
+                const hasRate =
+                  customerRateFor(line.product, mode, customerRates) !== null;
+                // What this line would cost without the customer's rate.
+                const regularUnit = unitPriceFor(line.product, mode, line.qty);
                 const volActive =
+                  !hasRate &&
                   line.product.wr_vol_minqty !== null &&
                   line.qty >= line.product.wr_vol_minqty;
                 return (
@@ -808,9 +923,27 @@ export default function PosScreen() {
                       >
                         {line.product.wr_desc}
                       </Text>
-                      <Text className="mt-0.5 text-xs text-slate-500">
-                        {formatPeso(unit)} ea{volActive ? " · vol" : ""}
-                      </Text>
+                      {hasRate ? (
+                        <View className="mt-1 flex-row flex-wrap items-center gap-1.5">
+                          <View className="rounded bg-emerald-100 px-1.5 py-0.5">
+                            <Text className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+                              Customer rate
+                            </Text>
+                          </View>
+                          <Text className="text-xs font-semibold text-emerald-700">
+                            {formatPeso(unit)} ea
+                          </Text>
+                          {regularUnit !== unit ? (
+                            <Text className="text-xs text-slate-400 line-through">
+                              {formatPeso(regularUnit)}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ) : (
+                        <Text className="mt-0.5 text-xs text-slate-500">
+                          {formatPeso(unit)} ea{volActive ? " · vol" : ""}
+                        </Text>
+                      )}
                       <View className="mt-2 flex-row items-center justify-between">
                         <View className="rounded-full bg-brand-600 px-2.5 py-1">
                           <Text className="text-sm font-semibold text-white">
@@ -1521,9 +1654,17 @@ export default function PosScreen() {
             {qtyProduct
               ? (() => {
                   const parsed = Math.max(0, Math.floor(Number(qtyInput) || 0));
-                  const unit = unitPriceFor(qtyProduct, mode, parsed || 1);
+                  const unit = unitPriceFor(
+                    qtyProduct,
+                    mode,
+                    parsed || 1,
+                    customerRates,
+                  );
                   const lineTotal = unit * parsed;
+                  const hasRate =
+                    customerRateFor(qtyProduct, mode, customerRates) !== null;
                   const volActive =
+                    !hasRate &&
                     qtyProduct.wr_vol_minqty !== null &&
                     parsed >= qtyProduct.wr_vol_minqty;
                   return (
@@ -1540,7 +1681,7 @@ export default function PosScreen() {
                         <View className="items-end">
                           <Text className="text-[11px] text-slate-500">
                             {formatPeso(Number(unit))} ea
-                            {volActive ? " · vol" : ""}
+                            {hasRate ? " · rate" : volActive ? " · vol" : ""}
                           </Text>
                           <Text className="text-xl font-bold text-brand-700">
                             {formatPeso(lineTotal)}

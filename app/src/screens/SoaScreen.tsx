@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router, useFocusEffect } from "expo-router";
+import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -12,6 +12,7 @@ import {
 } from "react-native";
 
 import { ApiError } from "@/lib/api";
+import { useRefreshOnFocus } from "@/lib/useRefreshOnFocus";
 import { formatDate } from "@/lib/dates";
 import { formatPeso } from "@/lib/products";
 import { listSoaCustomers, type SoaCustomer } from "@/lib/soa";
@@ -50,11 +51,7 @@ export default function SoaScreen() {
     })();
   }, [load]);
 
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
+  useRefreshOnFocus(load);
 
   async function handleRefresh() {
     setRefreshing(true);

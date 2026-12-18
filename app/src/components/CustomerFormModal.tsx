@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 
+import CustomerRatesPanel from "@/components/CustomerRatesPanel";
 import CustomerTypePickerModal from "@/components/CustomerTypePickerModal";
 import DatePickerModal from "@/components/DatePickerModal";
 import { useAuth } from "@/context/AuthContext";
@@ -34,7 +35,11 @@ type Props = {
   initialName?: string;
   onClose: () => void;
   onSaved: (customer: Customer) => void;
+  /** Called after the Water Rate tab saves, with the new number of rates. */
+  onRatesSaved?: (cuscode: string, rateCount: number) => void;
 };
+
+type Tab = "edit" | "rates";
 
 type FormState = {
   cus_name: string;
@@ -64,8 +69,9 @@ export default function CustomerFormModal({
   visible,
   customer,
   initialName,
-  onClose,
+  onClose: onCloseProp,
   onSaved,
+  onRatesSaved,
 }: Props) {
   const { hasModule } = useAuth();
   const isEdit = customer !== null;
@@ -77,9 +83,23 @@ export default function CustomerFormModal({
   const [joinPickerOpen, setJoinPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Success message after saving an existing customer (sheet stays open).
+  const [notice, setNotice] = useState<string | null>(null);
   const [deviceSettings, setDeviceSettings] = useState<Settings | null>(null);
 
+  const [tab, setTab] = useState<Tab>("edit");
+  const [ratesChanges, setRatesChanges] = useState(0);
+
   const canEdit = hasModule(isEdit ? "customer.edit" : "customer.create");
+  // The Water Rate tab is only for existing customers.
+  const showRatesTab = isEdit && hasModule("customer.waterrate");
+
+  function onClose() {
+    setTab("edit");
+    setRatesChanges(0);
+    setNotice(null);
+    onCloseProp();
+  }
 
   useEffect(() => {
     if (!visible) return;
@@ -122,6 +142,7 @@ export default function CustomerFormModal({
     emailError !== null;
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
+    setNotice(null);
     setForm((p) => ({ ...p, [key]: value }));
   }
 
@@ -168,10 +189,15 @@ export default function CustomerFormModal({
         if (form.cus_type !== customer!.cus_type) patch.cus_type = form.cus_type;
 
         if (Object.keys(patch).length === 0) {
-          onClose();
+          setNotice("No changes to save.");
           return;
         }
         saved = await updateCustomer(customer!.cus_refno, patch);
+        // Keep the sheet open on edit; the parent passes the saved customer
+        // back in as `customer`.
+        onSaved(saved);
+        setNotice("Changes saved.");
+        return;
       } else {
         const payload: CreateCustomerInput = {
           cus_name: form.cus_name.trim(),
@@ -228,7 +254,81 @@ export default function CustomerFormModal({
             </Pressable>
           </View>
 
+          {showRatesTab ? (
+            <View className="flex-row gap-2 border-b border-slate-100 px-5 py-2">
+              {(
+                [
+                  { key: "edit", label: "Edit", icon: "create-outline" },
+                  { key: "rates", label: "Water Rate", icon: "pricetag-outline" },
+                ] as const
+              ).map((t) => {
+                const active = tab === t.key;
+                const count = t.key === "rates" ? customer?.rate_count ?? 0 : 0;
+                return (
+                  <Pressable
+                    key={t.key}
+                    onPress={() => setTab(t.key)}
+                    disabled={saving}
+                    className={`flex-row items-center rounded-full px-4 py-2 ${
+                      active
+                        ? "bg-brand-600"
+                        : "bg-slate-100 active:bg-slate-200"
+                    }`}
+                  >
+                    <Ionicons
+                      name={t.icon}
+                      size={15}
+                      color={active ? "#ffffff" : "#475569"}
+                    />
+                    <Text
+                      className={`ml-1.5 text-sm font-semibold ${
+                        active ? "text-white" : "text-slate-700"
+                      }`}
+                    >
+                      {t.label}
+                    </Text>
+                    {count > 0 ? (
+                      <View
+                        className={`ml-1.5 rounded-full px-1.5 ${
+                          active ? "bg-white/25" : "bg-emerald-100"
+                        }`}
+                      >
+                        <Text
+                          className={`text-xs font-semibold ${
+                            active ? "text-white" : "text-emerald-700"
+                          }`}
+                        >
+                          {count}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {t.key === "rates" && ratesChanges > 0 ? (
+                      <View className="ml-1.5 h-2 w-2 rounded-full bg-amber-400" />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {showRatesTab && visible && customer ? (
+            <View
+              style={{
+                flexShrink: 1,
+                display: tab === "rates" ? "flex" : "none",
+              }}
+            >
+              <CustomerRatesPanel
+                customer={customer}
+                onClose={onClose}
+                onSaved={onRatesSaved}
+                onChangesCount={setRatesChanges}
+              />
+            </View>
+          ) : null}
+
           <ScrollView
+            style={{ display: tab === "edit" ? "flex" : "none" }}
             className="px-5"
             contentContainerStyle={{ paddingVertical: 20, paddingBottom: 40 }}
             keyboardShouldPersistTaps="handled"
@@ -384,6 +484,15 @@ export default function CustomerFormModal({
               </>
             ) : null}
 
+            {notice ? (
+              <View className="mt-4 flex-row items-center rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                <Ionicons name="checkmark-circle" size={18} color="#047857" />
+                <Text className="ml-2 text-sm font-medium text-emerald-700">
+                  {notice}
+                </Text>
+              </View>
+            ) : null}
+
             {error ? (
               <View className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3">
                 <Text className="text-sm text-red-700">{error}</Text>
@@ -397,7 +506,7 @@ export default function CustomerFormModal({
                 className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 active:bg-slate-50"
               >
                 <Text className="text-center text-base font-semibold text-slate-700">
-                  Cancel
+                  {isEdit ? "Close" : "Cancel"}
                 </Text>
               </Pressable>
               <Pressable

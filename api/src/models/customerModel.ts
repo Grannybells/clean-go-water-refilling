@@ -23,11 +23,14 @@ export interface Customer {
   cus_userid: number | null;
   cus_code: string;
   cus_type_name: string | null;
+  rate_count: number;
 }
 
 const CUSTOMER_SELECT = `
   SELECT c.*,
-         t.type AS cus_type_name
+         t.type AS cus_type_name,
+         (SELECT COUNT(*) FROM customerRate r
+           WHERE r.cr_cuscode = c.cus_code) AS rate_count
     FROM CustomerInfo c
     LEFT JOIN customer_type t ON t.customer_refno = c.cus_type
 `;
